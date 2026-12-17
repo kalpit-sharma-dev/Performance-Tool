@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  compareSessions,
+  computePercentiles,
+  correlateIncidentTimeline,
+  detectMemoryLeak,
+  evaluatePointAlerts,
+  evaluateSdkBudgets,
+  formatOffsetTime,
+  sanitizeTelemetryText,
+} from './analytics';
+import type { AlertThresholdConfig, MetricPoint, SdkMetricRecord, SessionData } from './types';
+
+function makePoint(overrides: Partial<MetricPoint> = {}): MetricPoint {
+  return {
+    timestamp: '2026-12-17T10:00:00Z',
+    offsetMs: 0,
+    appCpuPercent: 20,
+    deviceCpuPercent: 40,
+    threads: 110,
+    appMemoryMb: 320,
+    deviceMemoryMb: 4800,
+    dalvikMemoryMb: 180,
+    nativeMemoryMb: 140,
+    heapUsedMb: 160,
+    heapAllocatedMb: 240,
+    gcCount: 1,
+    gcPauseMs: 4,
+    fps: 59,
+    renderJanks: 1,
+    layoutMeasureMs: 4,
+    drawTimeMs: 3,
+    inputEventsMs: 2,
+    animationsMs: 6,
+    networkUploadKb: 12,
+    networkDownloadKb: 64,
+    energyScore: 65,
+    batteryPercent: 84,
+    batteryTempC: 31.2,
+    thermalState: 'nominal',
+    chargingState: 'discharging',
+    networkType: 'Wi-Fi',
+    networkSpeedMbps: 85,
+    activeScreen: 'Dashboard',
+    ...overrides,
+  };
+}
+
+test('formatOffsetTime formats millisecond offsets into HH:MM:SS.mmm', () => {
+  assert.equal(formatOffsetTime(0), '00:00:00.000');
+  assert.equal(formatOffsetTime(87850), '00:01:27.850');
+  assert.equal(formatOffsetTime(3661005), '01:01:01.005');
+});
+
+test('sanitizeTelemetryText redacts bearer tokens, passwords, OTPs, emails, and preserves hashuserid', () => {
+  const raw = 'hashuserid=usr_hash_98f2a1 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9 password=supersecret otp=482910 user=dev@bank.com';
+  const { sanitized, maskedCount } = sanitizeTelemetryText(raw);
+  assert.ok(sanitized.includes('hashuserid=usr_hash_98f2a1'));
+  assert.ok(!sanitized.includes('eyJhbGciOiJIUzI1NiJ9'));
+  assert.ok(!sanitized.includes('supersecret'));
+  assert.ok(!sanitized.includes('482910'));
+  assert.ok(!sanitized.includes('dev@bank.com'));
+  assert.equal(maskedCount, 4);
+});
+
+test('computePercentiles calculates P50, P90, P95, P99 accurately', () => {
+  const sample = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+  const p = computePercentiles(sample);
+  assert.equal(p.p50, 500);
+  assert.equal(p.p90, 900);
+  assert.equal(p.p95, 1000);
+  assert.equal(p.p99, 1000);
+});
+
+test('detectMemoryLeak flags monotonic memory growth that fails to return to baseline', () => {
+  const points = [
+    makePoint({ offsetMs: 0, appMemoryMb: 300 }),
+    makePoint({ offsetMs: 10000, appMemoryMb: 315 }),
+    makePoint({ offsetMs: 20000, appMemoryMb: 345 }),
+    makePoint({ offsetMs: 30000, appMemoryMb: 390 }),
+    makePoint({ offsetMs: 40000, appMemoryMb: 440 }),
+    makePoint({ offsetMs: 50000, appMemoryMb: 495 }),
+    makePoint({ offsetMs: 60000, appMemoryMb: 550 }),
+    makePoint({ offsetMs: 70000, appMemoryMb: 605 }),
+  ];
+  const result = detectMemoryLeak(points);
+  assert.equal(result.suspected, true);
+  assert.equal(result.confidence, 'high');
+  assert.ok(result.netGrowthMb > 200);
+  assert.ok(result.slopeMbPerMin > 100);
+});
+
+test('detectMemoryLeak clears stable memory workloads', () => {
+  const points = [
+    makePoint({ offsetMs: 0, appMemoryMb: 310 }),
+    makePoint({ offsetMs: 15000, appMemoryMb: 335 }),
+    makePoint({ offsetMs: 30000, appMemoryMb: 318 }),
+    makePoint({ offsetMs: 45000, appMemoryMb: 312 }),
+    makePoint({ offsetMs: 60000, appMemoryMb: 314 }),
+  ];
+  const result = detectMemoryLeak(points);
+  assert.equal(result.suspected, false);
+});
+
+test('evaluateSdkBudgets distinguishes Pass and Breach against Lookout/RASP/BioCatch thresholds', () => {
+  const sdks: SdkMetricRecord[] = [
+    {
+      id: 'lookout',
+      sdkName: 'Lookout SDK',
+      category: 'Security',
+      initDurationMs: 82,
+      initBudgetMs: 100,
+      avgCallMs: 12,
+      cpuPercent: 0.7,
+      cpuBudgetPercent: 1.0,
+      memoryMb: 21,
+      memoryBudgetMb: 25,
+      mainThreadBlockMs: 0,
+      mainThreadBlockBudgetMs: 0,
+      callbacksCount: 14,
+      errorsCount: 0,
+      mode: 'Async',
+    },
+    {
+      id: 'rasp',
+      sdkName: 'RASP SDK',
+      category: 'Protection',
+      initDurationMs: 112,
+      initBudgetMs: 80,
+      avgCallMs: 18,
+      cpuPercent: 2.4,
+      cpuBudgetPercent: 1.5,
+      memoryMb: 19,
+      memoryBudgetMb: 20,
+      mainThreadBlockMs: 14,
+      mainThreadBlockBudgetMs: 0,
+      callbacksCount: 22,
+      errorsCount: 1,
+      mode: 'Async',
+    },
+  ];
+  const res = evaluateSdkBudgets(sdks);
+  assert.equal(res[0].overallStatus, 'Pass');
+  assert.equal(res[1].overallStatus, 'Breach');
+});
+
+test('evaluatePointAlerts triggers critical CPU and FPS alerts when thresholds are exceeded', () => {
+  const thresholds: AlertThresholdConfig = {
+    appCpuWarn: 60,
+    appCpuCrit: 85,
+    appMemoryWarnMb: 500,
+    appMemoryCritMb: 800,
+    memoryGrowthWarnPct: 10,
+    memoryGrowthCritPct: 25,
+    apiLatencyWarnMs: 2000,
+    apiLatencyCritMs: 5000,
+    screenLoadWarnMs: 2000,
+    screenLoadCritMs: 4000,
+    fpsWarn: 50,
+    fpsCrit: 30,
+    errorRateWarnPct: 2,
+    errorRateCritPct: 5,
+  };
+  const alerts = evaluatePointAlerts(makePoint({ offsetMs: 11545, appCpuPercent: 289, fps: 20, renderJanks: 46 }), 350, thresholds);
+  assert.ok(alerts.some((a) => a.category === 'CPU' && a.severity === 'critical'));
+  assert.ok(alerts.some((a) => a.category === 'Render' && a.severity === 'critical'));
+});
+
+test('correlateIncidentTimeline links screen, CPU, API, and UI jank into one incident', () => {
+  const points = [
+    makePoint({ offsetMs: 1000, appCpuPercent: 22, appMemoryMb: 320 }),
+    makePoint({ offsetMs: 11545, appCpuPercent: 289, appMemoryMb: 735, fps: 20, renderJanks: 46, activeScreen: 'Dashboard' }),
+  ];
+  const incident = correlateIncidentTimeline(
+    points,
+    [
+      {
+        id: 'api1',
+        timestamp: '2026-12-17T10:00:12Z',
+        offsetMs: 12000,
+        endpoint: '/api/v2/accounts/summary',
+        method: 'GET',
+        category: 'Dashboard',
+        durationMs: 3420,
+        dnsMs: 18,
+        tlsMs: 44,
+        ttfbMs: 3180,
+        status: 200,
+        reqBytes: 420,
+        resBytes: 98400,
+        screen: 'Dashboard',
+        traceId: 'tr_01',
+        retryCount: 0,
+        failureReason: null,
+        networkType: '5G',
+      },
+    ],
+    [],
+    [{ id: 'm1', timestamp: '2026-12-17T10:00:01Z', offsetMs: 1000, label: 'Dashboard Opened', category: 'journey', note: 'NLI -> Dashboard' }]
+  );
+  assert.ok(incident !== null);
+  assert.equal(incident.severity, 'critical');
+  assert.equal(incident.timelineSteps.length, 4);
+});
+
+test('compareSessions identifies regressions and improvements between releases', () => {
+  const baseSession = {
+    sessionId: 'S1',
+    application: { appName: 'BankApp', version: '5.1.0', coldStartMs: 1100 },
+    device: { model: 'Pixel 9 Pro' },
+    metrics: [makePoint({ appCpuPercent: 24, appMemoryMb: 350, fps: 58, renderJanks: 2, energyScore: 80 })],
+    apis: [{ durationMs: 420 }],
+    crashes: [],
+  } as unknown as SessionData;
+
+  const currSession = {
+    sessionId: 'S2',
+    application: { appName: 'BankApp', version: '5.2.0', coldStartMs: 1450 },
+    device: { model: 'Pixel 9 Pro' },
+    metrics: [makePoint({ appCpuPercent: 48, appMemoryMb: 520, fps: 42, renderJanks: 18, energyScore: 160 })],
+    apis: [{ durationMs: 1200 }],
+    crashes: [{ id: 'c1' }],
+  } as unknown as SessionData;
+
+  const diff = compareSessions(baseSession, currSession);
+  const cpuRow = diff.metrics.find((m) => m.label === 'Avg App CPU');
+  assert.equal(cpuRow?.verdict, 'regressed');
+});

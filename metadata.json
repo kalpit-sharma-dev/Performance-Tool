@@ -1,0 +1,6 @@
+{
+  "name": "MPIDP — Mobile Performance Intelligence & Diagnostics Platform",
+  "description": "Real-time and historical mobile application performance monitoring, CPU/memory/battery profiling, SDK telemetry, anomaly correlation, and multi-format diagnostic reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

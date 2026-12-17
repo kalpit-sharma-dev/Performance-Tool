@@ -1,0 +1,437 @@
+import type {
+  AlertEvent,
+  AlertThresholdConfig,
+  ApiTraceRecord,
+  CorrelatedIncident,
+  LogEntry,
+  MemoryLeakAssessment,
+  MetricPoint,
+  SdkMetricRecord,
+  SessionComparisonResult,
+  SessionData,
+  BookmarkMark,
+} from './types';
+
+export function formatOffsetTime(offsetMs: number): string {
+  const safe = Math.max(0, Math.round(offsetMs));
+  const totalSeconds = Math.floor(safe / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const ms = safe % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+export function sanitizeTelemetryText(input: string): { sanitized: string; maskedCount: number } {
+  let maskedCount = 0;
+  let out = input;
+
+  const patterns: Array<[RegExp, string]> = [
+    [/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED_TOKEN]'],
+    [/(password|passwd|pwd|pin|otp|secret|api_key|apikey|token|authorization)\s*[:=]\s*(?!Bearer\b)["']?[^\s,"'&;]+["']?/gi, '$1=[REDACTED]'],
+    [/\b(?:\d[ -]*?){13,19}\b/g, '[REDACTED_CARD]'],
+    [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]'],
+  ];
+
+  for (const [regex, replacement] of patterns) {
+    out = out.replace(regex, () => {
+      maskedCount += 1;
+      return replacement;
+    });
+  }
+
+  return { sanitized: out, maskedCount };
+}
+
+export function computePercentiles(values: number[]): { p50: number; p90: number; p95: number; p99: number } {
+  if (values.length === 0) {
+    return { p50: 0, p90: 0, p95: 0, p99: 0 };
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const pick = (p: number) => {
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+    return Number(sorted[idx].toFixed(1));
+  };
+  return {
+    p50: pick(50),
+    p90: pick(90),
+    p95: pick(95),
+    p99: pick(99),
+  };
+}
+
+export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
+  if (points.length < 4) {
+    const mem = points[0]?.appMemoryMb ?? 0;
+    return {
+      suspected: false,
+      confidence: 'low',
+      baselineMemoryMb: mem,
+      currentMemoryMb: mem,
+      peakMemoryMb: mem,
+      netGrowthMb: 0,
+      growthPercent: 0,
+      slopeMbPerMin: 0,
+      retainedObjectsCount: 0,
+      suspectComponent: 'None detected',
+      evidence: ['Insufficient samples (< 4 points) to establish baseline vs retention trend.'],
+    };
+  }
+
+  const baselineSamples = points.slice(0, Math.min(5, Math.floor(points.length / 3)));
+  const baselineMemoryMb = Number(
+    (baselineSamples.reduce((acc, p) => acc + p.appMemoryMb, 0) / baselineSamples.length).toFixed(1)
+  );
+  const currentMemoryMb = Number(points[points.length - 1].appMemoryMb.toFixed(1));
+  const peakMemoryMb = Number(Math.max(...points.map((p) => p.appMemoryMb)).toFixed(1));
+  const netGrowthMb = Number((currentMemoryMb - baselineMemoryMb).toFixed(1));
+  const growthPercent = baselineMemoryMb > 0 ? Number(((netGrowthMb / baselineMemoryMb) * 100).toFixed(1)) : 0;
+
+  // Linear regression slope (MB per minute)
+  const firstOffset = points[0].offsetMs;
+  const xs = points.map((p) => (p.offsetMs - firstOffset) / 60000);
+  const ys = points.map((p) => p.appMemoryMb);
+  const meanX = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
+
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < xs.length; i++) {
+    num += (xs[i] - meanX) * (ys[i] - meanY);
+    den += (xs[i] - meanX) ** 2;
+  }
+  const slopeMbPerMin = den > 0 ? Number((num / den).toFixed(1)) : 0;
+
+  // Check if later samples fail to return to baseline after GC
+  const tailSamples = points.slice(-Math.min(5, Math.floor(points.length / 3)));
+  const tailMin = Math.min(...tailSamples.map((p) => p.appMemoryMb));
+  const failedReturn = tailMin > baselineMemoryMb * 1.12;
+  const totalGc = points.reduce((acc, p) => acc + p.gcCount, 0);
+
+  const suspected = (growthPercent >= 15 && failedReturn) || slopeMbPerMin >= 35;
+  const confidence: 'low' | 'moderate' | 'high' =
+    growthPercent >= 30 && slopeMbPerMin >= 45
+      ? 'high'
+      : suspected
+        ? 'moderate'
+        : 'low';
+
+  const evidence: string[] = [
+    `Measured baseline PSS: ${baselineMemoryMb} MB -> current: ${currentMemoryMb} MB (${growthPercent >= 0 ? '+' : ''}${growthPercent}%).`,
+    `Linear retention slope: ${slopeMbPerMin >= 0 ? '+' : ''}${slopeMbPerMin} MB/min across ${points.length} samples.`,
+  ];
+
+  if (failedReturn) {
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) remained >12% above baseline even after ${totalGc} GC cycles.`);
+  } else {
+    evidence.push(`Heap reclaimed near baseline (${tailMin.toFixed(1)} MB) after GC events.`);
+  }
+
+  const lastPoint = points[points.length - 1];
+  const suspectComponent =
+    (lastPoint.nativeMemoryMb ?? 0) > (lastPoint.dalvikMemoryMb ?? 0)
+      ? 'Native Bitmap / WebView Cache (Native Heap)'
+      : 'Dashboard ViewModel / Retained Listeners (Dalvik/JVM Heap)';
+
+  return {
+    suspected,
+    confidence,
+    baselineMemoryMb,
+    currentMemoryMb,
+    peakMemoryMb,
+    netGrowthMb,
+    growthPercent,
+    slopeMbPerMin,
+    retainedObjectsCount: suspected ? Math.max(18, Math.round(netGrowthMb * 2.4)) : 0,
+    suspectComponent: suspected ? suspectComponent : 'Nominal memory lifecycle',
+    evidence,
+  };
+}
+
+export interface SdkBudgetStatus {
+  sdk: SdkMetricRecord;
+  initPass: boolean;
+  cpuPass: boolean;
+  memoryPass: boolean;
+  mainThreadPass: boolean;
+  overallStatus: 'Pass' | 'Warning' | 'Breach';
+}
+
+export function evaluateSdkBudgets(sdks: SdkMetricRecord[]): SdkBudgetStatus[] {
+  return sdks.map((sdk) => {
+    const initPass = sdk.initDurationMs <= sdk.initBudgetMs;
+    const cpuPass = sdk.cpuPercent <= sdk.cpuBudgetPercent;
+    const memoryPass = sdk.memoryMb <= sdk.memoryBudgetMb;
+    const mainThreadPass = sdk.mainThreadBlockMs <= sdk.mainThreadBlockBudgetMs;
+    const failures = [initPass, cpuPass, memoryPass, mainThreadPass].filter((v) => !v).length;
+    const overallStatus = failures === 0 ? 'Pass' : failures === 1 ? 'Warning' : 'Breach';
+    return { sdk, initPass, cpuPass, memoryPass, mainThreadPass, overallStatus };
+  });
+}
+
+export function evaluatePointAlerts(
+  point: MetricPoint,
+  baselineMemoryMb: number,
+  thresholds: AlertThresholdConfig
+): AlertEvent[] {
+  const alerts: AlertEvent[] = [];
+
+  if (point.appCpuPercent >= thresholds.appCpuCrit) {
+    alerts.push({
+      id: `ALT_CPU_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'critical',
+      category: 'CPU',
+      title: 'Critical App CPU saturation',
+      metricValue: `${point.appCpuPercent.toFixed(1)}%`,
+      thresholdValue: `>${thresholds.appCpuCrit}%`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Inspect UI thread hotspots and move synchronous parsing or SDK init off the main thread.',
+      acknowledged: false,
+    });
+  } else if (point.appCpuPercent >= thresholds.appCpuWarn) {
+    alerts.push({
+      id: `ALT_CPU_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'warning',
+      category: 'CPU',
+      title: 'Elevated App CPU utilization',
+      metricValue: `${point.appCpuPercent.toFixed(1)}%`,
+      thresholdValue: `>${thresholds.appCpuWarn}%`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Review thread pool contention and background polling intervals.',
+      acknowledged: false,
+    });
+  }
+
+  const memGrowthPct = baselineMemoryMb > 0 ? ((point.appMemoryMb - baselineMemoryMb) / baselineMemoryMb) * 100 : 0;
+  if (point.appMemoryMb >= thresholds.appMemoryCritMb || memGrowthPct >= thresholds.memoryGrowthCritPct) {
+    alerts.push({
+      id: `ALT_MEM_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'critical',
+      category: 'Memory',
+      title: 'Critical App Memory growth above baseline',
+      metricValue: `${point.appMemoryMb.toFixed(0)} MB (+${memGrowthPct.toFixed(1)}%)`,
+      thresholdValue: `>${thresholds.appMemoryCritMb} MB or +${thresholds.memoryGrowthCritPct}%`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Capture heap snapshot and check for retained Activity/ViewModel references.',
+      acknowledged: false,
+    });
+  } else if (point.appMemoryMb >= thresholds.appMemoryWarnMb || memGrowthPct >= thresholds.memoryGrowthWarnPct) {
+    alerts.push({
+      id: `ALT_MEM_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'warning',
+      category: 'Memory',
+      title: 'Memory allocation warning',
+      metricValue: `${point.appMemoryMb.toFixed(0)} MB (+${memGrowthPct.toFixed(1)}%)`,
+      thresholdValue: `>${thresholds.appMemoryWarnMb} MB or +${thresholds.memoryGrowthWarnPct}%`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Monitor GC pause frequency and verify image/cache eviction.',
+      acknowledged: false,
+    });
+  }
+
+  if (point.fps <= thresholds.fpsCrit) {
+    alerts.push({
+      id: `ALT_FPS_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'critical',
+      category: 'Render',
+      title: 'Severe UI frame drop / jank',
+      metricValue: `${point.fps.toFixed(0)} FPS (${point.renderJanks} janks)`,
+      thresholdValue: `<${thresholds.fpsCrit} FPS`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Check layout measure/draw time and synchronous animations on UI thread.',
+      acknowledged: false,
+    });
+  } else if (point.fps <= thresholds.fpsWarn) {
+    alerts.push({
+      id: `ALT_FPS_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: 'warning',
+      category: 'Render',
+      title: 'Sub-optimal UI frame rate',
+      metricValue: `${point.fps.toFixed(0)} FPS`,
+      thresholdValue: `<${thresholds.fpsWarn} FPS`,
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Profile overdraw and reduce nested view hierarchies.',
+      acknowledged: false,
+    });
+  }
+
+  if (point.thermalState === 'serious' || point.thermalState === 'critical') {
+    alerts.push({
+      id: `ALT_THM_${point.offsetMs}`,
+      timestamp: point.timestamp,
+      offsetMs: point.offsetMs,
+      severity: point.thermalState === 'critical' ? 'critical' : 'warning',
+      category: 'Thermal',
+      title: `Device thermal throttling (${point.thermalState})`,
+      metricValue: `${point.batteryTempC.toFixed(1)} °C`,
+      thresholdValue: 'Thermal nominal',
+      relatedScreen: point.activeScreen,
+      relatedTraceId: null,
+      suggestedAction: 'Throttle background telemetry flush and reduce high-frequency GPU compositing.',
+      acknowledged: false,
+    });
+  }
+
+  return alerts;
+}
+
+export function correlateIncidentTimeline(
+  points: MetricPoint[],
+  apis: ApiTraceRecord[],
+  logs: LogEntry[],
+  marks: BookmarkMark[]
+): CorrelatedIncident | null {
+  if (points.length === 0) return null;
+
+  // Find peak CPU or lowest FPS window
+  let peakPoint = points[0];
+  for (const p of points) {
+    if (p.appCpuPercent > peakPoint.appCpuPercent || (p.fps < 15 && p.renderJanks > peakPoint.renderJanks)) {
+      peakPoint = p;
+    }
+  }
+
+  const slowApi = [...apis].sort((a, b) => b.durationMs - a.durationMs)[0];
+  const nearbyErr = logs.find((l) => l.level === 'ERROR' || l.level === 'FATAL' || l.level === 'WARN');
+  const nearbyMark = marks[0];
+
+  const steps: CorrelatedIncident['timelineSteps'] = [];
+  if (nearbyMark) {
+    steps.push({
+      offsetMs: nearbyMark.offsetMs,
+      timeLabel: formatOffsetTime(nearbyMark.offsetMs),
+      event: `${nearbyMark.label} (${nearbyMark.note})`,
+      category: 'screen',
+    });
+  }
+
+  const baselineMem = points[0].appMemoryMb;
+  steps.push({
+    offsetMs: peakPoint.offsetMs,
+    timeLabel: formatOffsetTime(peakPoint.offsetMs),
+    event: `App CPU spiked to ${peakPoint.appCpuPercent.toFixed(1)}% · Memory at ${peakPoint.appMemoryMb.toFixed(0)} MB (+${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB) on ${peakPoint.activeScreen}`,
+    category: 'cpu',
+  });
+
+  if (slowApi) {
+    steps.push({
+      offsetMs: slowApi.offsetMs,
+      timeLabel: formatOffsetTime(slowApi.offsetMs),
+      event: `${slowApi.method} ${slowApi.endpoint} took ${slowApi.durationMs} ms (HTTP ${slowApi.status})`,
+      category: 'api',
+    });
+  }
+
+  const worstRender = [...points].sort((a, b) => b.renderJanks - a.renderJanks)[0];
+  if (worstRender && worstRender.renderJanks > 10) {
+    steps.push({
+      offsetMs: worstRender.offsetMs,
+      timeLabel: formatOffsetTime(worstRender.offsetMs),
+      event: `UI rendering stalled: ${worstRender.fps.toFixed(0)} FPS, ${worstRender.renderJanks} janks (Animations ${worstRender.animationsMs.toFixed(0)} ms)`,
+      category: 'render',
+    });
+  }
+
+  steps.sort((a, b) => a.offsetMs - b.offsetMs);
+
+  const measuredFacts = [
+    `Measured peak App CPU of ${peakPoint.appCpuPercent.toFixed(1)}% with ${peakPoint.threads} active threads.`,
+    `Measured memory delta of +${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB from session start.`,
+    slowApi
+      ? `Measured ${slowApi.endpoint} latency at ${slowApi.durationMs} ms on ${slowApi.networkType}.`
+      : 'No API timeouts recorded in this window.',
+    worstRender
+      ? `Measured ${worstRender.renderJanks} dropped frames (${worstRender.fps.toFixed(0)} FPS) during ${worstRender.activeScreen}.`
+      : 'Frame cadence stayed nominal.',
+  ];
+
+  const suspectedCause = nearbyErr
+    ? `Suspected root cause: Synchronous payload hydration and main-thread layout inflation triggered by ${slowApi?.endpoint ?? peakPoint.activeScreen} (${nearbyErr.module}: ${nearbyErr.message}).`
+    : `Suspected root cause: Main-thread contention between ${peakPoint.activeScreen} rendering and concurrent SDK/API callbacks.`;
+
+  return {
+    id: `INC_${peakPoint.offsetMs}`,
+    title: `Correlated Bottleneck on ${peakPoint.activeScreen}`,
+    severity: peakPoint.appCpuPercent > 85 || (worstRender?.fps ?? 60) < 25 ? 'critical' : 'warning',
+    summary: `CPU spike, memory allocation surge, and frame jank clustered around ${peakPoint.activeScreen}.`,
+    measuredFacts,
+    suspectedCause,
+    recommendation:
+      'Move JSON deserialization and AEM template inflation to a background dispatcher, paginate dashboard API calls, and release bitmap caches on screen exit.',
+    timelineSteps: steps,
+  };
+}
+
+export function compareSessions(baseline: SessionData, current: SessionData): SessionComparisonResult {
+  const avg = (arr: number[]) => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : 0);
+
+  const baseCpu = avg(baseline.metrics.map((m) => m.appCpuPercent));
+  const currCpu = avg(current.metrics.map((m) => m.appCpuPercent));
+
+  const baseMem = avg(baseline.metrics.map((m) => m.appMemoryMb));
+  const currMem = avg(current.metrics.map((m) => m.appMemoryMb));
+
+  const baseFps = avg(baseline.metrics.map((m) => m.fps));
+  const currFps = avg(current.metrics.map((m) => m.fps));
+
+  const baseJank = baseline.metrics.reduce((acc, m) => acc + m.renderJanks, 0);
+  const currJank = current.metrics.reduce((acc, m) => acc + m.renderJanks, 0);
+
+  const baseApiP95 = computePercentiles(baseline.apis.map((a) => a.durationMs)).p95;
+  const currApiP95 = computePercentiles(current.apis.map((a) => a.durationMs)).p95;
+
+  const baseEnergy = avg(baseline.metrics.map((m) => m.energyScore));
+  const currEnergy = avg(current.metrics.map((m) => m.energyScore));
+
+  const buildRow = (
+    label: string,
+    unit: string,
+    b: number,
+    c: number,
+    higherIsBetter: boolean
+  ) => {
+    const delta = Number((c - b).toFixed(1));
+    const deltaPct = b !== 0 ? Number(((delta / b) * 100).toFixed(1)) : 0;
+    let verdict: 'improved' | 'regressed' | 'neutral' = 'neutral';
+    if (Math.abs(deltaPct) >= 3) {
+      const isBetter = higherIsBetter ? delta > 0 : delta < 0;
+      verdict = isBetter ? 'improved' : 'regressed';
+    }
+    return { label, unit, baselineValue: b, currentValue: c, delta, deltaPct, higherIsBetter, verdict };
+  };
+
+  return {
+    baselineId: baseline.sessionId,
+    currentId: current.sessionId,
+    baselineLabel: `${baseline.application.appName} v${baseline.application.version} (${baseline.device.model})`,
+    currentLabel: `${current.application.appName} v${current.application.version} (${current.device.model})`,
+    metrics: [
+      buildRow('Avg App CPU', '%', baseCpu, currCpu, false),
+      buildRow('Avg App Memory (PSS)', 'MB', baseMem, currMem, false),
+      buildRow('Cold App Launch', 'ms', baseline.application.coldStartMs, current.application.coldStartMs, false),
+      buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true),
+      buildRow('Total Render Janks', 'frames', baseJank, currJank, false),
+      buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false),
+      buildRow('Energy Impact Score', 'pts', baseEnergy, currEnergy, false),
+      buildRow('Recorded Crashes / ANRs', 'count', baseline.crashes.length, current.crashes.length, false),
+    ],
+  };
+}

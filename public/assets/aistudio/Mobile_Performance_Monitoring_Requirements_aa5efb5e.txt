@@ -1,0 +1,1060 @@
+MOBILE APPLICATION PERFORMANCE MONITORING & DEBUGGING TOOL
+End-to-End Requirements Specification
+Product name: Mobile Performance Intelligence & Diagnostics Platform (MPIDP)
+Document version: 1.0
+Date: 17 December 2026
+
+======================================================================
+1. PRODUCT VISION AND OBJECTIVES
+======================================================================
+
+Build a comprehensive Mobile Application Performance Monitoring (APM),
+Diagnostics and Device Intelligence Platform.
+
+The platform must monitor mobile application performance and, where
+platform permissions permit, underlying device health. It must identify
+performance bottlenecks, capture errors and crashes, investigate root
+causes, and generate detailed reports.
+
+Primary operating modes:
+1. Live monitoring: Connect a mobile device and monitor application and
+   device performance in real time.
+2. Historical monitoring: Store metrics, logs, traces and events locally
+   so developers can investigate previous sessions.
+
+The platform should help answer:
+- Why is the mobile application slow?
+- Which screen or API consumes the most time?
+- Why is the application crashing or becoming unresponsive?
+- How much CPU, RAM, battery and network data does the app consume?
+- Is the whole device slow, or only the monitored application?
+- Which operations are associated with high battery consumption?
+- What happened immediately before an error or crash?
+- How does performance differ across devices, OS versions and networks?
+
+Important scope distinction:
+Device-wide monitoring and app-specific monitoring are different. A
+normal third-party Android app cannot freely inspect every other app's
+process, and iOS imposes stricter sandboxing. Full device-wide process
+monitoring may require privileged Android access, enterprise device
+management, OEM integration or dedicated test-device infrastructure.
+
+======================================================================
+2. HIGH-LEVEL PRODUCT SCOPE
+======================================================================
+
+Core platform components:
+1. Mobile Device Agent – collects device and application metrics.
+2. Data Collection Engine – receives, processes and stores telemetry.
+3. Analytics and Diagnostics Engine – analyzes performance and detects
+   anomalies.
+4. Web/Desktop Dashboard – displays live and historical information.
+
+Primary functional areas:
+- Device monitoring
+- Application monitoring
+- CPU profiling
+- Memory/RAM profiling
+- Battery and power diagnostics
+- Network and API monitoring
+- Application logs
+- Crash, exception and ANR monitoring
+- UI and rendering performance
+- Storage and database monitoring
+- Location, sensor and hardware interaction diagnostics
+- User journey and business transaction monitoring
+- Alerts, analytics and reporting
+
+======================================================================
+3. END-TO-END SYSTEM ARCHITECTURE
+======================================================================
+
+Logical architecture:
+
+MOBILE DEVICE
+  |-- Android agent / instrumentation
+  |-- iOS instrumentation
+  |
+  +-- Data collection SDK
+       |-- Metrics
+       |-- Logs
+       |-- Traces
+       |-- Events
+       |
+       +-- Collection engine
+            |-- Processing and validation
+            |-- Local/central storage
+            |-- Analytics
+            |-- Alert engine
+            |
+            +-- Dashboard and reporting
+                 |-- Live view
+                 |-- Historical analysis
+                 |-- CSV / JSON / HTML / PDF / ZIP
+
+The architecture should support standalone local operation and an
+optional centralized monitoring server.
+
+======================================================================
+4. FUNCTIONAL REQUIREMENTS – MONITORING MODULES
+======================================================================
+
+4.1 DEVICE HARDWARE AND SYSTEM MONITORING (P0)
+
+Capture, where available and authorized:
+- Device manufacturer, model and device name where permitted.
+- OS name, version, build number and security patch level.
+- CPU architecture, core count and frequency where accessible.
+- Total device CPU utilization and per-core utilization where accessible.
+- Total, used and available RAM.
+- Total, used and available storage.
+- Battery percentage and charging state.
+- Battery health/capacity where exposed by the OS.
+- Device/battery temperature or thermal state where exposed.
+- Network state: Wi-Fi, cellular, offline and connectivity changes.
+- Signal/network type information where accessible.
+- Device uptime.
+- Thermal throttling indicators.
+- Available system-level background activity information.
+- Screen lock/unlock, charging and network-change events.
+
+4.2 MOBILE APPLICATION PERFORMANCE MONITORING (P0)
+
+Capture:
+- App name, package name/bundle ID, version and build number.
+- Process ID and process lifecycle where available.
+- App CPU utilization and CPU time.
+- App memory: PSS, RSS, heap and native memory where supported.
+- Memory allocation and release.
+- Suspected memory leaks and retained objects where profiled.
+- Garbage collection frequency and pause duration where available.
+- Cold, warm and hot startup duration.
+- Screen loading and rendering duration.
+- Frame duration, dropped frames and jank.
+- Main-thread blocking and UI responsiveness.
+- Foreground/background resource consumption.
+- Disk read/write activity and latency where available.
+- App lifecycle events.
+- App termination reason where available.
+- Resource usage trends.
+- Configurable application performance score.
+
+The dashboard must identify the slowest screen, most CPU-intensive
+operation, sudden memory increases and memory that fails to return to
+baseline. It must compare performance across devices and releases.
+
+4.3 CPU PERFORMANCE PROFILING (P0)
+
+Requirements:
+- Device-wide CPU utilization where available.
+- App CPU utilization and CPU time.
+- Per-core utilization and frequency where accessible.
+- Active thread count and thread states.
+- Per-thread CPU utilization where supported.
+- Main/UI thread activity and blocking.
+- Method/function hotspots through supported profilers.
+- CPU spike and sustained high-usage detection.
+- Thermal throttling indicators.
+- Background CPU usage where available.
+- Time-series CPU graphs.
+- Stack sampling and flame graphs through supported profiling tools.
+- Configurable CPU alerts.
+
+4.4 MEMORY AND RAM MONITORING (P0)
+
+Requirements:
+- Device total, used and available RAM.
+- App-specific memory consumption.
+- Java/Kotlin heap and native heap where supported.
+- Allocation rate and allocation events.
+- Memory release and memory growth over time.
+- Suspected memory leak analysis.
+- Garbage collection count and pause duration.
+- Low-memory events and callbacks where available.
+- Memory snapshots and heap dumps where supported.
+- Before/after operation memory comparison.
+- Configurable memory thresholds and alerts.
+
+Dashboard views:
+- RAM utilization timeline.
+- App heap and native memory timeline.
+- Allocation rate.
+- Memory by component where instrumentation supports it.
+- Memory before/after opening and closing screens.
+- Leak investigation and snapshot comparison.
+
+4.5 BATTERY AND POWER CONSUMPTION (P0)
+
+Requirements:
+- Battery percentage and discharge trend.
+- Charging/discharging state.
+- App-specific power information where the OS exposes it.
+- CPU, network and background activity associated with the app.
+- Battery temperature where accessible.
+- Power-intensive operation investigation.
+- Location usage, wakeups and background activity where measurable.
+- OS-provided energy diagnostics and warnings.
+- Battery report for a monitoring session.
+
+Do not claim exact app-level battery consumption where the operating
+system does not expose reliable attribution.
+
+4.6 NETWORK AND API PERFORMANCE (P0)
+
+Capture:
+- Connectivity state and connection type.
+- Sanitized API endpoint and HTTP method.
+- Request timestamp and total request-response duration.
+- DNS, connection and TLS timing where measurable.
+- Time to first byte (TTFB).
+- Upload and download duration.
+- Request and response sizes.
+- HTTP status codes.
+- Timeout, DNS, SSL and connection failures.
+- Retry count and failure reason.
+- API latency percentiles: P50, P90, P95 and P99.
+- Slow API identification.
+- Network timeline correlated with app events.
+- Offline behavior and failures.
+- App upload/download volume.
+- Optional packet capture on authorized test devices.
+
+Each API record should include endpoint, method, timestamp, duration,
+status, sizes, failure reason, retry count, correlation ID, associated
+screen and backend trace ID where available.
+
+Never collect authentication tokens, passwords, PINs, OTPs, card numbers
+or other sensitive request payloads.
+
+4.7 APPLICATION LOGS AND DEBUGGING (P0)
+
+Capture:
+- DEBUG, INFO, WARN, ERROR and FATAL logs.
+- Timestamp with suitable precision.
+- Thread ID and thread name.
+- Source class/function/module where available.
+- Correlation with metrics and traces.
+- Keyword search and severity/time/thread/module filters.
+- Live log streaming.
+- Bookmarking and developer annotations.
+- Export to CSV, JSON and TXT.
+- Configurable retention.
+
+Example fields:
+timestamp, level, module, message, thread_id, trace_id, session_id.
+
+4.8 CRASH, EXCEPTION AND ANR MONITORING (P0)
+
+Requirements:
+- Application crash detection.
+- Java/Kotlin exception capture.
+- Native crash diagnostics where supported.
+- Stack traces and thread information.
+- Android ANR diagnostics.
+- UI hang/unresponsive-screen detection.
+- Main-thread blockage investigation.
+- Similar error grouping.
+- Crash occurrence frequency.
+- Crash-free sessions and users where session/user data is available.
+- Breadcrumbs and recent events before a crash.
+- Device, OS, app version, memory and CPU context.
+- Crash comparison across releases.
+- Native symbolication using matching symbols.
+- Critical crash alerts.
+
+A crash record should include:
+- Crash timestamp and unique crash ID.
+- App version/build and device/OS details.
+- Stack trace and thread information.
+- Last known screen.
+- Recent relevant logs (configurable, e.g. last 100).
+- Recent API calls and trace IDs.
+- CPU/RAM readings around the event, if captured.
+- Network state and user journey events.
+- Platform capability and collection limitations.
+
+4.9 UI AND RENDERING PERFORMANCE (P0)
+
+Capture:
+- Screen rendering duration.
+- Frame duration and FPS.
+- Dropped frames and jank.
+- UI freezes and hang duration.
+- Screen navigation/transition duration.
+- List scrolling smoothness.
+- Animation frame consistency.
+- Touch/input-to-visual-response latency where measurable.
+- Main-thread workload.
+- Slow-screen ranking.
+
+Example configurable screen performance table:
+Screen | Average load | P95 load | Status
+Login | 450 ms | 750 ms | Good
+Dashboard | 1.2 sec | 2.1 sec | Warning
+Account details | 2.8 sec | 4.5 sec | Critical
+Transaction history | 1.5 sec | 2.3 sec | Warning
+
+These are illustrative values, not universal performance limits.
+
+4.10 STORAGE AND DATABASE MONITORING
+
+Requirements:
+- Instrumented database query execution time.
+- Slow query identification.
+- Database size.
+- Read/write operation counts and durations.
+- Transaction duration.
+- File I/O duration and volume where available.
+- Cache hit/miss ratio where instrumented.
+- App storage growth.
+- Low-storage events where exposed.
+- Excessive disk-write diagnostics.
+- Database/query/transaction errors.
+
+4.11 LOCATION, SENSOR AND HARDWARE INTERACTION
+
+Where required and explicitly authorized, monitor:
+- GPS acquisition duration and request frequency.
+- Location accuracy/provider information where appropriate.
+- Camera initialization and capture duration.
+- Microphone initialization duration.
+- Bluetooth connection duration.
+- NFC operations where applicable.
+- Biometric authentication duration.
+- Sensor request frequency and related background activity.
+
+Do not collect sensitive sensor values unless specifically required
+and authorized.
+
+4.12 USER JOURNEY AND BUSINESS TRANSACTION MONITORING
+
+Requirements:
+- Custom transaction and user journey tracking.
+- Screen-wise journey events.
+- User action timestamps.
+- API-to-screen mapping.
+- End-to-end transaction duration.
+- Failed transaction identification.
+- Bottleneck identification.
+- Correlation between front-end and backend traces.
+
+Example banking journey:
+1. Application launch.
+2. Login and authentication API.
+3. Dashboard rendering and API calls.
+4. Account details.
+5. Fund transfer and transaction processing.
+6. Confirmation and completion.
+
+Do not record financial credentials or transaction secrets.
+
+======================================================================
+5. ADVANCED DIAGNOSTICS
+======================================================================
+
+Advanced capabilities:
+- Automatic anomaly detection.
+- Correlation of CPU, memory, logs, traces and API events.
+- Performance regression between app versions.
+- Memory leak investigation.
+- CPU hotspot analysis.
+- Network bottleneck analysis.
+- Crash pattern grouping.
+- Device and OS comparison.
+- Privacy-safe session timeline/reconstruction.
+- Automatic investigation recommendations.
+- Performance regression alerts.
+- Diagnostic snapshots triggered by problems.
+- Baseline comparison between runs.
+
+The diagnostic engine must distinguish measured facts from suspected
+root causes and explain the evidence supporting each conclusion.
+
+======================================================================
+6. LIVE MONITORING AND SESSION MANAGEMENT
+======================================================================
+
+Workflow:
+1. Connect an authorized mobile device.
+2. Select an installed/available application.
+3. Start a monitoring session.
+4. Select metric categories and sampling profile.
+5. View real-time graphs.
+6. Record logs and events.
+7. Perform application operations.
+8. Bookmark important events and add annotations.
+9. Capture diagnostic snapshots/profiles where supported.
+10. Stop the session.
+11. Save session data locally.
+12. Export a diagnostic package.
+
+Session controls:
+- Start, pause, resume and stop.
+- Clear current session with confirmation.
+- Bookmark and annotate.
+- Capture screenshot only with explicit authorization.
+- Capture system trace where supported.
+- Capture memory snapshot and CPU profile where supported.
+- Export session.
+
+Session metadata:
+unique session ID, device ID, app ID/version, OS version,
+start/end timestamps, configuration, sampling intervals and status.
+
+======================================================================
+7. DASHBOARD AND USER INTERFACE
+======================================================================
+
+Required navigation:
+- Overview: health, key metrics and alerts.
+- Devices: connected and historical devices.
+- Applications: selected applications and versions.
+- Live Monitor: real-time metrics.
+- CPU Profiler: CPU graphs, threads and flame graphs.
+- Memory Profiler: heap, native memory and leak investigation.
+- Battery: battery and power diagnostics.
+- Network: API performance and connectivity.
+- UI Performance: frames, FPS and screen rendering.
+- Logs: searchable live and historical logs.
+- Crashes: exceptions, ANRs and stack traces.
+- Database: query and storage diagnostics.
+- Traces: application/distributed traces.
+- Sessions: historical monitoring sessions.
+- Reports: CSV, JSON, HTML, PDF and ZIP.
+- Settings: collection, retention, privacy and alerts.
+
+Dashboard requirements:
+- Key performance indicators and health summary.
+- Synchronized time-series charts.
+- Time-range selection and zoom.
+- Filters by device, app, version, session, metric and severity.
+- Event markers overlaid on metric timelines.
+- Drill-down from anomaly to related logs/traces.
+- Compare sessions and releases.
+- Clearly label unavailable or estimated metrics.
+
+======================================================================
+8. DATA COLLECTION AND SAMPLING
+======================================================================
+
+Suggested initial sampling defaults (configurable):
+Metric category | Suggested interval
+CPU utilization | 1 second
+RAM usage | 1 second
+Battery level | 5–10 seconds
+Thermal status | 5–10 seconds or on change
+Network connectivity | Event-based
+API requests | Every instrumented request
+Application logs | Event-based
+Crash events | Immediately when captured
+UI frame metrics | Per frame or aggregated intervals
+Screen transitions | Event-based
+Database queries | Every instrumented query
+Storage usage | 10–30 seconds
+Thread sampling | Configurable profiling window
+GPS/sensors | Only when required and authorized
+
+Support:
+- Low-overhead monitoring mode.
+- Standard monitoring mode.
+- Deep diagnostic mode.
+- Custom sampling intervals.
+- Event-triggered intensive collection.
+- Adaptive sampling when device resources are constrained.
+
+Measure and report monitoring overhead so the tool does not materially
+distort the application being measured.
+
+======================================================================
+9. JSON DATA STORAGE
+======================================================================
+
+Every monitoring session must be stored in a versioned, machine-readable
+format with timestamps, explicit units, nullability, provenance and
+platform capability flags.
+
+Illustrative JSON structure:
+
+{
+  "schema_version": "1.0",
+  "session": {
+    "session_id": "SESSION_20261217_001",
+    "start_time": "2026-12-17T10:00:00Z",
+    "end_time": null,
+    "status": "running",
+    "sampling_interval_ms": 1000
+  },
+  "device": {
+    "device_id": "DEVICE_001",
+    "manufacturer": "Example",
+    "model": "Android Device",
+    "os_name": "Android",
+    "os_version": "15",
+    "cpu_architecture": "arm64",
+    "total_ram_mb": 8192
+  },
+  "application": {
+    "package_name": "com.example.mobile",
+    "app_name": "Example App",
+    "version": "5.2.0",
+    "build_number": "50200"
+  },
+  "metrics": {
+    "cpu": [
+      {
+        "timestamp": "2026-12-17T10:00:01Z",
+        "app_cpu_percent": 23.5,
+        "device_cpu_percent": 48.2,
+        "app_cpu_time_ms": 125
+      }
+    ],
+    "memory": [
+      {
+        "timestamp": "2026-12-17T10:00:01Z",
+        "app_pss_mb": 386,
+        "app_rss_mb": 420,
+        "heap_used_mb": 210,
+        "heap_allocated_mb": 300
+      }
+    ],
+    "battery": [],
+    "network": [],
+    "ui_performance": [],
+    "storage": []
+  },
+  "logs": [
+    {
+      "timestamp": "2026-12-17T10:00:02Z",
+      "level": "WARN",
+      "module": "Network",
+      "message": "API response latency elevated",
+      "thread_id": "12",
+      "trace_id": "trace_001"
+    }
+  ],
+  "errors": [],
+  "crashes": [],
+  "traces": [],
+  "events": [],
+  "diagnostics": [],
+  "attachments": []
+}
+
+Storage recommendations:
+- Use SQLite for local indexing, filtering and querying.
+- Use JSON/JSONL for portable structured exports.
+- Store large traces, heap dumps and binary attachments separately.
+- Avoid writing all high-frequency metrics into one enormous JSON file.
+- Use a separate directory for each monitoring session.
+
+Suggested local folder structure:
+
+MobilePerformanceTool/
+  config/
+    settings.json
+    thresholds.json
+    collection_config.json
+  devices/
+    DEVICE_001/
+  applications/
+    com.example.mobile/
+  sessions/
+    SESSION_001/
+      session.json
+      device_info.json
+      app_info.json
+      cpu_metrics.json
+      memory_metrics.json
+      battery_metrics.json
+      network_metrics.json
+      ui_metrics.json
+      storage_metrics.json
+      logs.json
+      errors.json
+      crashes.json
+      traces.json
+      events.json
+      diagnostics.json
+      attachments/
+  reports/
+    csv/
+    json/
+    html/
+    pdf/
+  database/
+    monitoring.db
+
+======================================================================
+10. REPORTING AND EXPORT
+======================================================================
+
+Required formats:
+1. JSON – complete structured data.
+2. CSV – numerical datasets and tabular logs/events.
+3. HTML – standalone interactive dashboard.
+4. PDF – shareable executive and technical report.
+5. ZIP – complete diagnostic bundle.
+
+Standalone HTML report requirements:
+- Must work locally without internet access.
+- Device and application details.
+- Session summary and timestamps.
+- CPU, memory, battery and network charts.
+- API performance table.
+- FPS/UI rendering charts.
+- Crash and exception details.
+- Debug logs and event timeline.
+- Performance anomalies and findings.
+- Filters by date/time, severity and metric.
+- Search and time-range zoom.
+- Comparison of two sessions.
+
+CSV files:
+- cpu_metrics.csv
+- memory_metrics.csv
+- battery_metrics.csv
+- network_metrics.csv
+- api_metrics.csv
+- ui_metrics.csv
+- storage_metrics.csv
+- logs.csv
+- errors.csv
+- events.csv
+
+PDF sections:
+1. Executive summary.
+2. Device and OS details.
+3. Application details.
+4. Session information.
+5. CPU analysis.
+6. Memory analysis.
+7. Battery analysis.
+8. Network and API analysis.
+9. UI performance.
+10. Crashes and errors.
+11. Debug log summary.
+12. Performance anomalies.
+13. Root-cause findings.
+14. Recommendations.
+
+ZIP package should include all selected structured exports, logs,
+traces, report files and authorized attachments.
+
+======================================================================
+11. ALERTS AND AUTOMATIC DETECTION
+======================================================================
+
+Example configurable thresholds (not universal standards):
+Metric | Warning example | Critical example
+App CPU | >60% for 30 sec | >85% for 15 sec
+App memory | >500 MB | >800 MB
+API response | >2 sec | >5 sec
+Screen load | >2 sec | >4 sec
+FPS | <50 | <30
+Memory growth | >10% over baseline | >25% over baseline
+Error rate | >2% | >5%
+
+Thresholds must be configurable by app, device, workload and test
+environment. Support:
+- Real-time warning and critical alerts.
+- Alert history and timestamps.
+- Metric values at alert time.
+- Related logs, traces, APIs and screen.
+- Suggested investigation.
+- Acknowledgment and export.
+
+Example correlated incident:
+10:00:01 Dashboard screen opened
+10:00:02 CPU increased to 85%
+10:00:03 Memory increased by 150 MB
+10:00:04 API request initiated
+10:00:09 API response received
+10:00:10 UI rendering delay detected
+10:00:11 Screen became responsive
+
+The engine should correlate these events and present evidence and
+possible causes, not merely list unrelated spikes.
+
+======================================================================
+12. DEVICE CONNECTIVITY AND PLATFORM INTEGRATION
+======================================================================
+
+Connection options:
+- Android USB/ADB.
+- Android wireless debugging in supported configurations.
+- iOS device workflows through supported Apple developer tooling.
+- Native device agent/SDK.
+- Production telemetry SDK.
+- Multiple connected devices.
+
+Android requirements:
+- ADB device detection and authorization.
+- Device connection status.
+- Application/package selection and launch where supported.
+- Logcat collection with appropriate permissions.
+- Process statistics where available.
+- Perfetto/system trace integration.
+- Heap and memory profiling.
+- ANR diagnostics.
+- CPU profiling.
+- Battery and thermal information.
+- Device and app metadata.
+
+iOS requirements:
+- Device discovery through supported Apple developer workflows.
+- Application identification.
+- Xcode Instruments integration.
+- MetricKit integration.
+- Crash and hang diagnostics.
+- App launch and UI responsiveness metrics.
+- Memory and energy diagnostics.
+- Network instrumentation.
+- Signpost/custom event instrumentation.
+- Device and app metadata.
+
+Platform constraints:
+- Ordinary iOS apps cannot perform arbitrary system-wide process
+  inspection.
+- MetricKit provides production diagnostics but is not a substitute
+  for continuous one-second, system-wide live monitoring.
+- Android collection capabilities vary by API level, permissions,
+  device manufacturer and whether the collector is privileged.
+- Mark metrics as available, unavailable, restricted, estimated or
+  not collected. Never fabricate unavailable measurements.
+
+======================================================================
+13. TECHNICAL ARCHITECTURE AND TECHNOLOGY
+======================================================================
+
+Recommended technology stack:
+- Python: collection orchestration, processing, diagnostics and reports.
+- Kotlin/Android: Android agent and instrumentation.
+- Swift/iOS: iOS instrumentation and MetricKit integration.
+- React, HTML and CSS: interactive dashboard and HTML reports.
+- SQLite: local indexed storage.
+- JSON/JSONL: portable telemetry exports.
+- Plotly: interactive graphs.
+- OpenTelemetry-compatible models: common metrics, traces and logs.
+
+Recommended components:
+- Device Manager.
+- Android Collector.
+- iOS Collector.
+- App Instrumentation SDK.
+- CPU Analyzer.
+- Memory Analyzer.
+- Network Analyzer.
+- Log Manager.
+- Trace Manager.
+- Alert Engine.
+- Storage Engine.
+- Report Generator.
+- Dashboard Engine.
+- Configuration Manager.
+
+Use established platform tools:
+Android:
+- ADB
+- Logcat
+- Perfetto
+- Android Studio Profiler
+- Macrobenchmark
+- Android Vitals
+
+iOS:
+- Instruments
+- MetricKit
+- Xcode Organizer
+- Signposts
+
+Cross-platform telemetry:
+- OpenTelemetry-compatible metrics, traces and logs.
+
+======================================================================
+14. SECURITY, PRIVACY AND DATA PROTECTION
+======================================================================
+
+Mandatory requirements:
+- Explicit device authorization.
+- User consent before monitoring.
+- Encryption for locally stored data.
+- Secure export files and optional password-protected packages.
+- Sensitive data masking.
+- Authentication token, password, OTP, PIN and financial data masking.
+- Configurable retention.
+- Ability to delete monitoring sessions.
+- Audit trail for monitoring activity.
+- Multi-user access control if shared.
+- No unauthorized background collection.
+- No secret collection of other applications' data.
+- Restrict access to heap dumps and memory snapshots.
+- Ability to disable screenshot capture.
+- Visible indication while monitoring is active.
+
+Avoid collecting complete request/response bodies by default.
+Apply masking before persistence and export wherever possible.
+
+======================================================================
+15. NON-FUNCTIONAL REQUIREMENTS
+======================================================================
+
+- Performance: minimize and measure monitoring overhead.
+- Responsiveness: live dashboard updates smoothly.
+- Scalability: support multiple devices and sessions.
+- Reliability: retain committed session data after normal restart.
+- Data integrity: preserve timestamps, sequence and correlation IDs.
+- Storage: configurable retention and archival.
+- Compatibility: defined Android/iOS support matrix.
+- Portability: exported files independently readable.
+- Offline operation: core collection, storage and reporting work offline.
+- Extensibility: add metrics without redesigning the data model.
+- Usability: intuitive navigation, filters and search.
+- Maintainability: modular collectors and analyzers.
+- Observability: monitor the monitoring tool itself.
+
+Suggested engineering targets for validation:
+- Live dashboard update latency: under 2 seconds.
+- Typical 30-minute session export: under 30 seconds.
+- Standard-monitoring CPU overhead target: below 3% average, subject
+  to workload/device and validated by measurement.
+- Indexed log search: under 2 seconds for typical datasets.
+- Initial desktop release: at least 5 concurrent devices.
+- Offline support for essential collection and reporting.
+
+These are proposed targets, not guaranteed performance results.
+
+======================================================================
+16. TESTING AND QUALITY ASSURANCE
+======================================================================
+
+Device test matrix:
+- Android/iOS minimum supported, current and latest available versions.
+- Samsung, Google, Motorola, Xiaomi, OnePlus and other manufacturers.
+- 2 GB, 4 GB, 6 GB, 8 GB and 12 GB+ RAM.
+- Low-, mid- and high-range processors.
+- Wi-Fi, 4G, 5G, slow and unstable networks.
+- Charging, discharging and low battery.
+- Normal, warm and throttled thermal states.
+- Ample and low storage.
+- Foreground, background, resumed and terminated app states.
+
+Mandatory test scenarios:
+TC-001 Launch app: startup metrics captured.
+TC-002 Navigate screens: transition metrics captured.
+TC-003 CPU workload: CPU spike detected.
+TC-004 Memory workload: memory growth detected.
+TC-005 Memory leak scenario: profiler evidence/suspicion captured.
+TC-006 Slow API: latency captured.
+TC-007 Disconnect internet: connectivity changes and failures captured.
+TC-008 Exception: exception and stack trace captured.
+TC-009 Crash: crash diagnostics recorded where supported.
+TC-010 UI freeze: hang/responsiveness issue detected.
+TC-011 Background app: available background metrics captured.
+TC-012 Thermal workload: thermal state changes captured.
+TC-013 Unexpected monitor stop: committed session data retained.
+TC-014 Export: all supported formats generated.
+TC-015 Reopen session: historical graphs and logs displayed.
+TC-016 Two-hour monitoring: stable collection and storage.
+TC-017 Multiple devices: correct device/session separation.
+TC-018 Version comparison: performance differences displayed.
+TC-019 Masking: sensitive information excluded.
+TC-020 Minimal permissions: unsupported metrics reported correctly.
+
+======================================================================
+17. END-TO-END USER WORKFLOW
+======================================================================
+
+1. Launch the performance tool.
+2. Connect an authorized mobile device.
+3. Identify device, OS and hardware capabilities.
+4. Select the application and identify its version.
+5. Configure monitoring categories, intervals and thresholds.
+6. Start monitoring and create a unique session.
+7. Collect metrics, logs, traces, crashes and events.
+8. Analyze spikes, anomalies and bottlenecks.
+9. Stop monitoring and save the session locally.
+10. Generate CSV, JSON, HTML, PDF and ZIP reports.
+11. Investigate findings and compare historical sessions.
+
+======================================================================
+18. DEVELOPMENT ROADMAP
+======================================================================
+
+Phase 1 – Foundation (indicative weeks 1–3)
+- Desktop application.
+- Android device discovery and connection.
+- Application identification.
+- Session management.
+- Basic CPU and RAM monitoring.
+- SQLite and JSON storage.
+- Basic live dashboard.
+
+Phase 2 – Core diagnostics (weeks 4–6)
+- Application logs.
+- Exceptions and crash diagnostics.
+- ANR/hang diagnostics.
+- Network and API monitoring.
+- Battery and thermal metrics.
+- Screen rendering and FPS.
+
+Phase 3 – Advanced profiling (weeks 7–9)
+- CPU and thread profiling.
+- Memory snapshots and leak investigation.
+- Database and storage monitoring.
+- System traces.
+- Anomaly detection.
+
+Phase 4 – Reporting (weeks 10–11)
+- CSV and JSON export.
+- Interactive standalone HTML.
+- PDF report.
+- ZIP diagnostic package.
+- Session comparison.
+
+Phase 5 – Intelligence (weeks 12–14)
+- Automated root-cause investigation.
+- Advanced anomaly detection.
+- Performance recommendations.
+- Release comparison.
+- Multi-device analytics.
+
+Phase 6 – iOS and enterprise expansion (separately estimated)
+- iOS instrumentation and MetricKit.
+- Instruments integration.
+- Multi-user access.
+- Centralized monitoring server.
+- Enterprise security and audit controls.
+
+Schedule is indicative and depends on team size, platform access, device
+coverage and depth of profiling.
+
+======================================================================
+19. MVP – FIRST RELEASE
+======================================================================
+
+MVP must include:
+- Android device connection.
+- Device identification.
+- Application selection.
+- Live CPU and RAM monitoring.
+- Battery monitoring.
+- Network monitoring.
+- Application logs.
+- Crash and exception collection.
+- Basic ANR diagnostics.
+- API response-time monitoring.
+- Session management.
+- Local SQLite storage.
+- JSON and CSV export.
+- Interactive HTML export.
+- PDF export.
+- Historical dashboard.
+
+Later phases:
+- Advanced memory leak detection.
+- AI/root-cause analysis.
+- iOS support.
+- Enterprise cloud.
+
+Recommended starting architecture:
+Android + ADB + native Android instrumentation + Python desktop backend
++ React dashboard. This is a practical development-time monitoring
+platform. Production telemetry and iOS should be designed as separate
+collection paths that share a common data model.
+
+======================================================================
+20. ACCEPTANCE CRITERIA
+======================================================================
+
+AC-001 Tool detects and connects to an authorized mobile device.
+AC-002 Tool identifies device, OS and selected application.
+AC-003 Tool collects all supported CPU and memory metrics.
+AC-004 Tool collects battery, network and thermal information where available.
+AC-005 Tool captures application logs and diagnostic events.
+AC-006 Tool captures API performance and failures.
+AC-007 Tool provides a live performance dashboard.
+AC-008 Tool supports start, pause, resume and stop.
+AC-009 Tool stores sessions locally.
+AC-010 Tool supports historical session analysis.
+AC-011 Tool generates JSON and CSV exports.
+AC-012 Tool generates standalone interactive HTML reports.
+AC-013 Tool generates PDF and ZIP reports.
+AC-014 Tool identifies performance anomalies.
+AC-015 Tool correlates logs, metrics, errors and traces.
+AC-016 Tool compares monitoring sessions.
+AC-017 Tool protects sensitive application information.
+AC-018 Tool reports unavailable metrics instead of fabricating values.
+AC-019 Monitoring overhead is measured and reported.
+AC-020 Monitoring and reporting work offline.
+
+======================================================================
+21. PRODUCT DEFINITION
+======================================================================
+
+Product name:
+Mobile Performance Intelligence & Diagnostics Platform (MPIDP)
+
+Product purpose:
+Provide real-time and historical visibility into mobile application
+and device performance, including CPU, memory, battery, thermal
+conditions, network, APIs, UI rendering, storage, application logs,
+crashes, exceptions and distributed traces.
+
+The platform should automatically collect, correlate, analyze and
+locally store telemetry, identify bottlenecks and anomalies, and
+generate comprehensive JSON, CSV, HTML, PDF and ZIP diagnostic reports.
+
+======================================================================
+22. KEY PRODUCT DECISIONS TO CONFIRM
+======================================================================
+
+Before implementation, confirm:
+
+1. Mobile platform:
+   - Android only
+   - Android and iOS
+   - iOS only
+
+2. Tool format:
+   - Desktop tool connected through USB/ADB
+   - Web dashboard with mobile SDK
+   - Standalone Android application
+   - Combined desktop tool and web dashboard
+
+3. Monitoring scope:
+   - App-level monitoring only
+   - App-level and device-level monitoring
+   - Device-wide monitoring including other processes where privileged
+     access permits
+
+4. Storage:
+   - Local only
+   - Local plus optional cloud
+   - Centralized cloud monitoring
+
+Recommended next deliverable:
+A development-ready Software Requirements Specification (SRS) with
+module-level requirements, screen-by-screen UI specifications,
+database schema, API specifications, component architecture,
+implementation tasks and test cases.
+
+======================================================================
+23. TECHNICAL REFERENCES
+======================================================================
+
+Android:
+- https://developer.android.com/topic/performance
+- https://developer.android.com/studio/profile
+- https://perfetto.dev/
+- https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview
+- https://developer.android.com/topic/performance/vitals
+
+Apple:
+- https://developer.apple.com/documentation/metrickit
+- https://developer.apple.com/documentation/xcode/improving-your-app-s-performance
+- https://developer.apple.com/documentation/xcode/instruments
+
+OpenTelemetry:
+- https://opentelemetry.io/docs/
+
+END OF REQUIREMENTS SPECIFICATION

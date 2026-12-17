@@ -1,0 +1,347 @@
+import JSZip from 'jszip';
+import { compareSessions, computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets, formatOffsetTime } from './analytics';
+import type { SessionData } from './types';
+
+function escapeCsv(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
+  const lines = [headers.map(escapeCsv).join(',')];
+  for (const row of rows) {
+    lines.push(row.map(escapeCsv).join(','));
+  }
+  return lines.join('\n');
+}
+
+export function buildCsvBundle(session: SessionData): Record<string, string> {
+  const cpuCsv = toCsv(
+    ['timestamp', 'offset_ms', 'app_cpu_percent', 'device_cpu_percent', 'threads', 'active_screen'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.appCpuPercent, m.deviceCpuPercent ?? 'UNAVAILABLE', m.threads, m.activeScreen])
+  );
+
+  const memoryCsv = toCsv(
+    ['timestamp', 'offset_ms', 'app_pss_mb', 'device_memory_mb', 'dalvik_mb', 'native_mb', 'heap_used_mb', 'heap_allocated_mb', 'gc_count', 'gc_pause_ms'],
+    session.metrics.map((m) => [
+      m.timestamp,
+      m.offsetMs,
+      m.appMemoryMb,
+      m.deviceMemoryMb ?? 'UNAVAILABLE',
+      m.dalvikMemoryMb ?? 'UNAVAILABLE',
+      m.nativeMemoryMb ?? 'UNAVAILABLE',
+      m.heapUsedMb,
+      m.heapAllocatedMb,
+      m.gcCount,
+      m.gcPauseMs,
+    ])
+  );
+
+  const batteryCsv = toCsv(
+    ['timestamp', 'offset_ms', 'energy_score_pts', 'battery_percent', 'battery_temp_c', 'thermal_state', 'charging_state'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.energyScore, m.batteryPercent, m.batteryTempC, m.thermalState, m.chargingState])
+  );
+
+  const networkCsv = toCsv(
+    ['timestamp', 'offset_ms', 'network_type', 'speed_mbps', 'upload_kb', 'download_kb'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.networkType, m.networkSpeedMbps, m.networkUploadKb, m.networkDownloadKb])
+  );
+
+  const apiCsv = toCsv(
+    ['id', 'timestamp', 'endpoint', 'method', 'category', 'duration_ms', 'dns_ms', 'tls_ms', 'ttfb_ms', 'status', 'req_bytes', 'res_bytes', 'screen', 'trace_id', 'retry_count', 'failure_reason'],
+    session.apis.map((a) => [
+      a.id,
+      a.timestamp,
+      a.endpoint,
+      a.method,
+      a.category,
+      a.durationMs,
+      a.dnsMs,
+      a.tlsMs,
+      a.ttfbMs,
+      a.status,
+      a.reqBytes,
+      a.resBytes,
+      a.screen,
+      a.traceId,
+      a.retryCount,
+      a.failureReason ?? '',
+    ])
+  );
+
+  const uiCsv = toCsv(
+    ['timestamp', 'offset_ms', 'fps', 'render_janks', 'layout_measure_ms', 'draw_time_ms', 'input_events_ms', 'animations_ms', 'active_screen'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.fps, m.renderJanks, m.layoutMeasureMs, m.drawTimeMs, m.inputEventsMs, m.animationsMs, m.activeScreen])
+  );
+
+  const logsCsv = toCsv(
+    ['id', 'timestamp', 'level', 'module', 'message', 'thread_id', 'trace_id', 'session_id', 'masked'],
+    session.logs.map((l) => [l.id, l.timestamp, l.level, l.module, l.message, l.threadId, l.traceId, l.sessionId, l.masked])
+  );
+
+  const errorsCsv = toCsv(
+    ['id', 'timestamp', 'type', 'title', 'thread_name', 'last_screen', 'cpu_at_crash', 'ram_at_crash_mb', 'occurrences'],
+    session.crashes.map((c) => [c.id, c.timestamp, c.type, c.title, c.threadName, c.lastScreen, c.cpuAtCrash, c.ramAtCrashMb, c.occurrences])
+  );
+
+  return {
+    'cpu_metrics.csv': cpuCsv,
+    'memory_metrics.csv': memoryCsv,
+    'battery_metrics.csv': batteryCsv,
+    'network_metrics.csv': networkCsv,
+    'api_metrics.csv': apiCsv,
+    'ui_metrics.csv': uiCsv,
+    'logs.csv': logsCsv,
+    'errors.csv': errorsCsv,
+  };
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildSvgPolyline(values: number[], width: number, height: number, maxVal: number, color: string): string {
+  if (values.length === 0) return '';
+  const safeMax = Math.max(1, maxVal);
+  const pts = values.map((v, idx) => {
+    const x = values.length === 1 ? width / 2 : (idx / (values.length - 1)) * width;
+    const y = height - Math.min(1, Math.max(0, v / safeMax)) * (height - 12) - 6;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.join(' ')}" />`;
+}
+
+export function buildStandaloneHtmlReport(session: SessionData, compareWith?: SessionData | null): string {
+  const leak = detectMemoryLeak(session.metrics);
+  const incident = correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks);
+  const apiStats = computePercentiles(session.apis.map((a) => a.durationMs));
+  const sdkStatuses = evaluateSdkBudgets(session.sdks);
+  const comparison = compareWith ? compareSessions(compareWith, session) : null;
+
+  const avgCpu = session.metrics.length
+    ? (session.metrics.reduce((s, m) => s + m.appCpuPercent, 0) / session.metrics.length).toFixed(1)
+    : '0.0';
+  const peakMem = session.metrics.length ? Math.max(...session.metrics.map((m) => m.appMemoryMb)).toFixed(1) : '0.0';
+  const avgFps = session.metrics.length
+    ? (session.metrics.reduce((s, m) => s + m.fps, 0) / session.metrics.length).toFixed(1)
+    : '0.0';
+
+  const cpuSvg = buildSvgPolyline(session.metrics.map((m) => m.appCpuPercent), 760, 160, 300, '#2563EB');
+  const memSvg = buildSvgPolyline(session.metrics.map((m) => m.appMemoryMb), 760, 160, 900, '#B45309');
+  const fpsSvg = buildSvgPolyline(session.metrics.map((m) => m.fps), 760, 160, 65, '#7C3AED');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MPIDP Standalone Report — ${escapeHtml(session.sessionId)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0 0 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+  .meta { font-size: 13px; color: #475569; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; }
+  .kpi-label { font-size: 12px; color: #64748b; }
+  .kpi-val { font-size: 22px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f8fafc; font-weight: 600; color: #475569; }
+  .mono { font-family: ui-monospace, monospace; }
+  .controls { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  input, select { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+  .tag-crit { color: #b91c1c; font-weight: 600; }
+  .tag-warn { color: #b45309; font-weight: 600; }
+  .tag-ok { color: #15803d; font-weight: 600; }
+  @media print { body { background: #fff; padding: 0; } .no-print { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Mobile Performance Intelligence &amp; Diagnostics Report</h1>
+    <div class="meta">
+      Session: <strong class="mono">${escapeHtml(session.sessionId)}</strong> ·
+      App: <strong>${escapeHtml(session.application.appName)} v${escapeHtml(session.application.version)}</strong> (${escapeHtml(session.application.packageName)}) ·
+      Device: <strong>${escapeHtml(session.device.manufacturer)} ${escapeHtml(session.device.model)}</strong> (${escapeHtml(session.device.osName)} ${escapeHtml(session.device.osVersion)}) ·
+      User Hash: <span class="mono">${escapeHtml(session.application.hashUserId)}</span>
+    </div>
+    <div class="meta" style="margin-top:6px;">
+      Window: ${escapeHtml(session.startTime)} to ${escapeHtml(session.endTime ?? 'Active')} ·
+      Sampling: ${session.samplingMode} (${session.samplingIntervalMs}ms) ·
+      Monitoring Overhead: ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB RAM
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu}%</div></div>
+    <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem} MB</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps} FPS</div></div>
+    <div class="kpi"><div class="kpi-label">API P95 Latency</div><div class="kpi-val">${apiStats.p95} ms</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Synchronized Telemetry Overview (Offline Embedded SVG)</h2>
+    <div style="font-size:12px;color:#475569;margin-bottom:8px;">Blue: App CPU (%) · Amber: App Memory PSS (MB) · Violet: Render FPS</div>
+    <svg viewBox="0 0 760 170" width="100%" height="170" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+      ${cpuSvg}
+      ${memSvg}
+      ${fpsSvg}
+    </svg>
+  </div>
+
+  <div class="card">
+    <h2>Root-Cause Diagnostics &amp; Memory Leak Assessment</h2>
+    <p style="font-size:13px;margin:0 0 8px;"><strong>Memory Leak Engine:</strong> ${leak.suspected ? `<span class="tag-crit">Suspected (${leak.confidence})</span>` : '<span class="tag-ok">Nominal</span>'} — Baseline ${leak.baselineMemoryMb} MB → Current ${leak.currentMemoryMb} MB (Slope ${leak.slopeMbPerMin} MB/min).</p>
+    ${incident ? `<p style="font-size:13px;margin:0 0 8px;"><strong>Correlated Incident:</strong> ${escapeHtml(incident.title)} — ${escapeHtml(incident.suspectedCause)}</p>
+    <p style="font-size:13px;margin:0;"><strong>Recommendation:</strong> ${escapeHtml(incident.recommendation)}</p>` : ''}
+  </div>
+
+  <div class="card">
+    <h2>SDK Telemetry Budget Compliance</h2>
+    <table>
+      <thead><tr><th>SDK</th><th>Init (ms)</th><th>CPU (%)</th><th>Memory (MB)</th><th>Main Block (ms)</th><th>Status</th></tr></thead>
+      <tbody>
+        ${sdkStatuses.map((s) => `<tr>
+          <td>${escapeHtml(s.sdk.sdkName)}</td>
+          <td class="mono">${s.sdk.initDurationMs} / ${s.sdk.initBudgetMs}</td>
+          <td class="mono">${s.sdk.cpuPercent} / ${s.sdk.cpuBudgetPercent}</td>
+          <td class="mono">${s.sdk.memoryMb} / ${s.sdk.memoryBudgetMb}</td>
+          <td class="mono">${s.sdk.mainThreadBlockMs} / ${s.sdk.mainThreadBlockBudgetMs}</td>
+          <td class="${s.overallStatus === 'Pass' ? 'tag-ok' : 'tag-crit'}">${s.overallStatus}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+
+  ${comparison ? `
+  <div class="card">
+    <h2>Session Comparison (${escapeHtml(comparison.baselineLabel)} vs ${escapeHtml(comparison.currentLabel)})</h2>
+    <table>
+      <thead><tr><th>Metric</th><th>Baseline</th><th>Current</th><th>Delta</th><th>Verdict</th></tr></thead>
+      <tbody>
+        ${comparison.metrics.map((m) => `<tr>
+          <td>${escapeHtml(m.label)}</td>
+          <td class="mono">${m.baselineValue} ${m.unit}</td>
+          <td class="mono">${m.currentValue} ${m.unit}</td>
+          <td class="mono">${m.delta > 0 ? '+' : ''}${m.delta} (${m.deltaPct > 0 ? '+' : ''}${m.deltaPct}%)</td>
+          <td class="${m.verdict === 'improved' ? 'tag-ok' : m.verdict === 'regressed' ? 'tag-crit' : ''}">${m.verdict}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>` : ''}
+
+  <div class="card">
+    <h2>API Performance Table</h2>
+    <table>
+      <thead><tr><th>Endpoint</th><th>Method</th><th>Screen</th><th>Duration</th><th>TTFB</th><th>Status</th></tr></thead>
+      <tbody>
+        ${session.apis.map((a) => `<tr>
+          <td class="mono">${escapeHtml(a.endpoint)}</td>
+          <td>${a.method}</td>
+          <td>${escapeHtml(a.screen)}</td>
+          <td class="mono">${a.durationMs} ms</td>
+          <td class="mono">${a.ttfbMs} ms</td>
+          <td class="mono">${a.status}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Interactive Logs Explorer (Offline Filter)</h2>
+    <div class="controls no-print">
+      <input id="logSearch" type="text" placeholder="Search logs, trace ID, module..." oninput="filterLogs()" />
+      <select id="logLevel" onchange="filterLogs()">
+        <option value="ALL">All Levels</option>
+        <option value="INFO">INFO</option>
+        <option value="WARN">WARN</option>
+        <option value="ERROR">ERROR</option>
+        <option value="FATAL">FATAL</option>
+      </select>
+    </div>
+    <table id="logsTable">
+      <thead><tr><th>Offset</th><th>Level</th><th>Module</th><th>Message</th><th>Trace ID</th></tr></thead>
+      <tbody>
+        ${session.logs.map((l) => `<tr data-level="${l.level}">
+          <td class="mono">${formatOffsetTime(l.offsetMs)}</td>
+          <td class="${l.level === 'ERROR' || l.level === 'FATAL' ? 'tag-crit' : l.level === 'WARN' ? 'tag-warn' : ''}">${l.level}</td>
+          <td>${escapeHtml(l.module)}</td>
+          <td>${escapeHtml(l.message)}</td>
+          <td class="mono">${escapeHtml(l.traceId)}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+</div>
+<script>
+function filterLogs() {
+  var q = document.getElementById('logSearch').value.toLowerCase();
+  var lvl = document.getElementById('logLevel').value;
+  var rows = document.querySelectorAll('#logsTable tbody tr');
+  rows.forEach(function(r) {
+    var text = r.textContent.toLowerCase();
+    var rowLvl = r.getAttribute('data-level');
+    var matchQ = !q || text.indexOf(q) !== -1;
+    var matchL = lvl === 'ALL' || rowLvl === lvl;
+    r.style.display = (matchQ && matchL) ? '' : 'none';
+  });
+}
+</script>
+</body>
+</html>`;
+}
+
+export async function buildZipDiagnosticBundle(session: SessionData, compareWith?: SessionData | null): Promise<Blob> {
+  const zip = new JSZip();
+  const root = zip.folder(session.sessionId);
+  if (!root) throw new Error('Failed to initialize ZIP directory');
+
+  root.file('session.json', JSON.stringify(session, null, 2));
+  root.file('device_info.json', JSON.stringify(session.device, null, 2));
+  root.file('app_info.json', JSON.stringify(session.application, null, 2));
+  root.file('diagnostics.json', JSON.stringify({
+    memoryLeak: detectMemoryLeak(session.metrics),
+    incident: correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks),
+    sdkBudgets: evaluateSdkBudgets(session.sdks),
+    apiPercentiles: computePercentiles(session.apis.map((a) => a.durationMs)),
+  }, null, 2));
+
+  const csvs = buildCsvBundle(session);
+  const csvFolder = root.folder('csv');
+  if (csvFolder) {
+    for (const [name, content] of Object.entries(csvs)) {
+      csvFolder.file(name, content);
+    }
+  }
+
+  root.file('standalone_report.html', buildStandaloneHtmlReport(session, compareWith));
+  root.file(
+    'logs.txt',
+    session.logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.module}] (${l.threadId}/${l.traceId}) ${l.message}`).join('\n')
+  );
+
+  return zip.generateAsync({ type: 'blob' });
+}
+
+export function triggerDownload(filename: string, content: Blob | string, mimeType = 'text/plain;charset=utf-8'): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
