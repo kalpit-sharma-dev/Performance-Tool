@@ -322,6 +322,10 @@ export function LiveProfilerView({
               <span>Scales: CPU 0–700% · Memory 0–1200 MB · Render 0–65 FPS / 140 Janks</span>
               <span>Network 0–600 KB/s · Energy 0–900 pts</span>
             </div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+              <span>Scales: CPU 0–700% · Memory 0–1200 MB · Render 0–65 FPS / 140 Janks</span>
+              <span>Network 0–600 KB/s · Energy 0–900 pts</span>
+            </div>
 
             {visiblePoints.length === 0 ? (
               <div className="flex h-[380px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center p-6">

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  analyzeUserJourney,
   compareSessions,
   computePercentiles,
   correlateIncidentTimeline,
@@ -9,6 +10,7 @@ import {
   evaluateSdkBudgets,
   formatOffsetTime,
   sanitizeTelemetryText,
+  summarizeStorageQueries,
 } from './analytics';
 import type { AlertThresholdConfig, MetricPoint, SdkMetricRecord, SessionData } from './types';
 
@@ -227,3 +229,77 @@ test('compareSessions identifies regressions and improvements between releases',
   const cpuRow = diff.metrics.find((m) => m.label === 'Avg App CPU');
   assert.equal(cpuRow?.verdict, 'regressed');
 });
+
+test('summarizeStorageQueries counts slow/errored queries and computes latency stats', () => {
+  const stats = summarizeStorageQueries([
+    {
+      id: 'q1',
+      timestamp: '2026-12-17T10:00:01Z',
+      offsetMs: 1000,
+      engine: 'SQLite',
+      operation: 'SELECT',
+      target: 'accounts',
+      durationMs: 12,
+      rowsOrBytes: '8 rows',
+      screen: 'Dashboard',
+      status: 'ok',
+      errorMessage: null,
+    },
+    {
+      id: 'q2',
+      timestamp: '2026-12-17T10:00:02Z',
+      offsetMs: 2000,
+      engine: 'Room',
+      operation: 'TRANSACTION',
+      target: 'ledger_cache',
+      durationMs: 148,
+      rowsOrBytes: '420 rows',
+      screen: 'Account Details',
+      status: 'slow',
+      errorMessage: null,
+    },
+  ]);
+  assert.equal(stats.totalOps, 2);
+  assert.equal(stats.slowQueriesCount, 1);
+  assert.equal(stats.avgDurationMs, 80);
+});
+
+test('analyzeUserJourney sums end-to-end duration and finds bottleneck step', () => {
+  const summary = analyzeUserJourney([
+    {
+      id: 'j1',
+      journeyName: 'Banking Flow',
+      stepOrder: 1,
+      stepName: 'Login',
+      screen: 'Login',
+      offsetMs: 1000,
+      durationMs: 800,
+      frontendMs: 200,
+      backendMs: 600,
+      apiEndpoint: '/login',
+      traceId: 't1',
+      status: 'completed',
+      bottleneckNote: null,
+    },
+    {
+      id: 'j2',
+      journeyName: 'Banking Flow',
+      stepOrder: 2,
+      stepName: 'Fund Transfer',
+      screen: 'Fund Transfer',
+      offsetMs: 5000,
+      durationMs: 5600,
+      frontendMs: 420,
+      backendMs: 5180,
+      apiEndpoint: '/transfer',
+      traceId: 't2',
+      status: 'failed',
+      bottleneckNote: 'HTTP 504',
+    },
+  ]);
+  assert.ok(summary !== null);
+  assert.equal(summary.totalDurationMs, 6400);
+  assert.equal(summary.failedStepsCount, 1);
+  assert.equal(summary.bottleneckStep?.stepName, 'Fund Transfer');
+});
+

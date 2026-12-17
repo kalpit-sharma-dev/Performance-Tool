@@ -3,9 +3,11 @@ import {
   Activity,
   BatteryCharging,
   Cpu,
+  Database,
   Download,
   FileText,
   FolderClock,
+  GitBranch,
   LayoutDashboard,
   Menu,
   Settings,
@@ -14,23 +16,37 @@ import {
 } from 'lucide-react';
 import { BatteryNetworkView } from './components/BatteryNetworkView';
 import { CpuMemoryView } from './components/CpuMemoryView';
+import { DatabaseHardwareView } from './components/DatabaseHardwareView';
 import { LiveProfilerView } from './components/LiveProfilerView';
 import { OverviewView } from './components/OverviewView';
 import { ReportsExportView } from './components/ReportsExportView';
 import { SessionsCompareView } from './components/SessionsCompareView';
 import { SettingsDevicesView } from './components/SettingsDevicesView';
+import { TracesJourneysView } from './components/TracesJourneysView';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
 import { evaluatePointAlerts, sanitizeTelemetryText } from './lib/analytics';
 import { DEFAULT_SETTINGS, SEED_DEVICES, SEED_SESSIONS } from './lib/seedSessions';
 import type { DeviceInfo, MetricPoint, SessionData, TelemetrySettings } from './lib/types';
 
-type NavTab = 'overview' | 'live' | 'cpu_memory' | 'network' | 'logs_crashes' | 'sessions' | 'reports' | 'settings';
+type NavTab =
+  | 'overview'
+  | 'live'
+  | 'cpu_memory'
+  | 'network'
+  | 'db_hardware'
+  | 'traces_journeys'
+  | 'logs_crashes'
+  | 'sessions'
+  | 'reports'
+  | 'settings';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'live', label: 'Live Monitor', icon: Activity },
   { id: 'cpu_memory', label: 'CPU & Memory', icon: Cpu },
   { id: 'network', label: 'Battery & Network', icon: BatteryCharging },
+  { id: 'db_hardware', label: 'Database & Hardware', icon: Database },
+  { id: 'traces_journeys', label: 'Traces & Journeys', icon: GitBranch },
   { id: 'logs_crashes', label: 'UI, Logs & Crashes', icon: Terminal },
   { id: 'sessions', label: 'Sessions & Compare', icon: FolderClock },
   { id: 'reports', label: 'Reports & Export', icon: FileText },
@@ -693,6 +709,8 @@ export default function App() {
               )}
               {activeTab === 'cpu_memory' && <CpuMemoryView session={activeSession} />}
               {activeTab === 'network' && <BatteryNetworkView session={activeSession} />}
+              {activeTab === 'db_hardware' && <DatabaseHardwareView session={activeSession} />}
+              {activeTab === 'traces_journeys' && <TracesJourneysView session={activeSession} />}
               {activeTab === 'logs_crashes' && <UiLogsCrashesView session={activeSession} />}
               {activeTab === 'sessions' && (
                 <SessionsCompareView

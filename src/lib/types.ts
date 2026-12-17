@@ -287,6 +287,75 @@ export interface TelemetrySettings {
   auditLog: AuditEntry[];
 }
 
+export interface StorageSummary {
+  databaseSizeMb: number;
+  appStorageUsedMb: number;
+  appStorageGrowthMb: number;
+  cacheHitRatioPct: number;
+  fileReadMb: number;
+  fileWriteMb: number;
+  readOpsCount: number;
+  writeOpsCount: number;
+  lowStorageWarning: boolean;
+  excessiveDiskWritesWarning: boolean;
+}
+
+export interface StorageDbQueryRecord {
+  id: string;
+  timestamp: string;
+  offsetMs: number;
+  engine: 'SQLite' | 'Room' | 'Realm' | 'EncryptedSharedPrefs' | 'FileIO';
+  operation: 'SELECT' | 'INSERT' | 'UPDATE' | 'TRANSACTION' | 'READ' | 'WRITE';
+  target: string;
+  durationMs: number;
+  rowsOrBytes: string;
+  screen: string;
+  status: 'ok' | 'slow' | 'error';
+  errorMessage: string | null;
+}
+
+export interface HardwareInteractionRecord {
+  id: string;
+  timestamp: string;
+  offsetMs: number;
+  subsystem: 'Biometric' | 'GPS' | 'Camera' | 'Microphone' | 'Bluetooth' | 'NFC' | 'Accelerometer';
+  operation: string;
+  durationMs: number;
+  frequencyPerMin: number;
+  providerOrMode: string;
+  authorized: boolean;
+  backgroundActive: boolean;
+  screen: string;
+}
+
+export interface JourneyStepRecord {
+  id: string;
+  journeyName: string;
+  stepOrder: number;
+  stepName: string;
+  screen: string;
+  offsetMs: number;
+  durationMs: number;
+  frontendMs: number;
+  backendMs: number;
+  apiEndpoint: string | null;
+  traceId: string;
+  status: 'completed' | 'degraded' | 'failed';
+  bottleneckNote: string | null;
+}
+
+export interface DistributedTraceSpan {
+  spanId: string;
+  parentSpanId: string | null;
+  traceId: string;
+  service: 'mobile-ui' | 'mobile-sdk' | 'api-gateway' | 'core-ledger';
+  operation: string;
+  startOffsetMs: number;
+  durationMs: number;
+  status: 'ok' | 'error';
+  screen: string;
+}
+
 export interface SessionData {
   schemaVersion: string;
   sessionId: string;
@@ -309,6 +378,11 @@ export interface SessionData {
   marks: BookmarkMark[];
   alerts: AlertEvent[];
   cpuHotspots: CpuHotspotNode[];
+  storageSummary?: StorageSummary;
+  dbQueries?: StorageDbQueryRecord[];
+  hardwareInteractions?: HardwareInteractionRecord[];
+  userJourneys?: JourneyStepRecord[];
+  distributedTraces?: DistributedTraceSpan[];
   notes: string;
 }
 

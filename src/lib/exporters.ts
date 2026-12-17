@@ -87,6 +87,21 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
     session.crashes.map((c) => [c.id, c.timestamp, c.type, c.title, c.threadName, c.lastScreen, c.cpuAtCrash, c.ramAtCrashMb, c.occurrences])
   );
 
+  const storageCsv = toCsv(
+    ['id', 'timestamp', 'engine', 'operation', 'target', 'duration_ms', 'size_or_rows', 'screen', 'status', 'error'],
+    (session.dbQueries ?? []).map((q) => [q.id, q.timestamp, q.engine, q.operation, q.target, q.durationMs, q.rowsOrBytes, q.screen, q.status, q.errorMessage ?? ''])
+  );
+
+  const hardwareCsv = toCsv(
+    ['id', 'timestamp', 'subsystem', 'operation', 'duration_ms', 'freq_per_min', 'provider_mode', 'authorized', 'background_active', 'screen'],
+    (session.hardwareInteractions ?? []).map((h) => [h.id, h.timestamp, h.subsystem, h.operation, h.durationMs, h.frequencyPerMin, h.providerOrMode, h.authorized, h.backgroundActive, h.screen])
+  );
+
+  const journeysCsv = toCsv(
+    ['id', 'journey', 'step_order', 'step_name', 'screen', 'duration_ms', 'frontend_ms', 'backend_ms', 'api_endpoint', 'trace_id', 'status', 'bottleneck'],
+    (session.userJourneys ?? []).map((j) => [j.id, j.journeyName, j.stepOrder, j.stepName, j.screen, j.durationMs, j.frontendMs, j.backendMs, j.apiEndpoint ?? '', j.traceId, j.status, j.bottleneckNote ?? ''])
+  );
+
   return {
     'cpu_metrics.csv': cpuCsv,
     'memory_metrics.csv': memoryCsv,
@@ -94,6 +109,9 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
     'network_metrics.csv': networkCsv,
     'api_metrics.csv': apiCsv,
     'ui_metrics.csv': uiCsv,
+    'storage_metrics.csv': storageCsv,
+    'hardware_interactions.csv': hardwareCsv,
+    'traces_journeys.csv': journeysCsv,
     'logs.csv': logsCsv,
     'errors.csv': errorsCsv,
   };

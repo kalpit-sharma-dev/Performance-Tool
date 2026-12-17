@@ -44,6 +44,14 @@ function readAllSessionsFromDisk(): SessionData[] {
     if (fs.existsSync(file)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
+        const seedMatch = SEED_SESSIONS.find((s) => s.sessionId === parsed.sessionId);
+        if (seedMatch) {
+          parsed.storageSummary ??= seedMatch.storageSummary;
+          parsed.dbQueries ??= seedMatch.dbQueries;
+          parsed.hardwareInteractions ??= seedMatch.hardwareInteractions;
+          parsed.userJourneys ??= seedMatch.userJourneys;
+          parsed.distributedTraces ??= seedMatch.distributedTraces;
+        }
         sessions.push(parsed);
       } catch {
         // Ignore malformed file

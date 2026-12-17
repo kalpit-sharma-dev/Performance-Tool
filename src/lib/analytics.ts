@@ -2,14 +2,16 @@ import type {
   AlertEvent,
   AlertThresholdConfig,
   ApiTraceRecord,
+  BookmarkMark,
   CorrelatedIncident,
+  JourneyStepRecord,
   LogEntry,
   MemoryLeakAssessment,
   MetricPoint,
   SdkMetricRecord,
   SessionComparisonResult,
   SessionData,
-  BookmarkMark,
+  StorageDbQueryRecord,
 } from './types';
 
 export function formatOffsetTime(offsetMs: number): string {
@@ -435,3 +437,58 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
     ],
   };
 }
+
+export interface StorageQueryStats {
+  totalOps: number;
+  slowQueriesCount: number;
+  errorQueriesCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+}
+
+export function summarizeStorageQueries(queries: StorageDbQueryRecord[]): StorageQueryStats {
+  if (queries.length === 0) {
+    return { totalOps: 0, slowQueriesCount: 0, errorQueriesCount: 0, avgDurationMs: 0, p95DurationMs: 0 };
+  }
+  const slowQueriesCount = queries.filter((q) => q.status === 'slow' || q.durationMs >= 50).length;
+  const errorQueriesCount = queries.filter((q) => q.status === 'error').length;
+  const avgDurationMs = Number((queries.reduce((sum, q) => sum + q.durationMs, 0) / queries.length).toFixed(1));
+  const p95DurationMs = computePercentiles(queries.map((q) => q.durationMs)).p95;
+  return {
+    totalOps: queries.length,
+    slowQueriesCount,
+    errorQueriesCount,
+    avgDurationMs,
+    p95DurationMs,
+  };
+}
+
+export interface UserJourneyAnalysis {
+  journeyName: string;
+  totalDurationMs: number;
+  frontendDurationMs: number;
+  backendDurationMs: number;
+  failedStepsCount: number;
+  degradedStepsCount: number;
+  bottleneckStep: JourneyStepRecord | null;
+}
+
+export function analyzeUserJourney(steps: JourneyStepRecord[]): UserJourneyAnalysis | null {
+  if (steps.length === 0) return null;
+  const totalDurationMs = steps.reduce((s, step) => s + step.durationMs, 0);
+  const frontendDurationMs = steps.reduce((s, step) => s + step.frontendMs, 0);
+  const backendDurationMs = steps.reduce((s, step) => s + step.backendMs, 0);
+  const failedStepsCount = steps.filter((s) => s.status === 'failed').length;
+  const degradedStepsCount = steps.filter((s) => s.status === 'degraded').length;
+  const bottleneckStep = [...steps].sort((a, b) => b.durationMs - a.durationMs)[0] ?? null;
+  return {
+    journeyName: steps[0].journeyName,
+    totalDurationMs,
+    frontendDurationMs,
+    backendDurationMs,
+    failedStepsCount,
+    degradedStepsCount,
+    bottleneckStep,
+  };
+}
+
