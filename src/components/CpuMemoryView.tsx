@@ -117,6 +117,21 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
 
   return (
     <div className="space-y-6">
+      {session.launchComparison && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">CPU and threads around app launch</h2>
+          <p className="mt-1 text-slate-600">
+            Before launch: app CPU {session.launchComparison.before.appCpuPercent ?? 'UNAVAIL'}
+            {session.launchComparison.before.appCpuPercent == null ? '' : '%'}, device CPU {session.launchComparison.before.deviceCpuPercent ?? 'UNAVAIL'}
+            {session.launchComparison.before.deviceCpuPercent == null ? '' : '%'}, app threads {session.launchComparison.before.threads ?? 'UNAVAIL'}, device threads {session.launchComparison.before.deviceThreads ?? 'UNAVAIL'}
+            {session.launchComparison.before.hotThreads.length > 0 ? `, hot threads ${session.launchComparison.before.hotThreads.map((thread) => `${thread.name} ${thread.cpuPercent}%`).join(', ')}` : ''}.
+            During launch: app CPU {session.launchComparison.during?.appCpuPercent ?? 'UNAVAIL'}
+            {session.launchComparison.during?.appCpuPercent == null ? '' : '%'}, device CPU {session.launchComparison.during?.deviceCpuPercent ?? 'UNAVAIL'}
+            {session.launchComparison.during?.deviceCpuPercent == null ? '' : '%'}, app threads {session.launchComparison.during?.threads ?? 'UNAVAIL'}, device threads {session.launchComparison.during?.deviceThreads ?? 'UNAVAIL'}
+            {session.launchComparison.during && session.launchComparison.during.hotThreads.length > 0 ? `, hot threads ${session.launchComparison.during.hotThreads.map((thread) => `${thread.name} ${thread.cpuPercent}%`).join(', ')}` : ''}.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">CPU Profiling &amp; Memory Leak Diagnostics</h1>

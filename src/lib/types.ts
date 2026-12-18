@@ -609,6 +609,27 @@ export interface SessionAttachment {
   capturedAt: string;
 }
 
+export interface LaunchCpuSnapshot {
+  at: string;
+  phase: 'before' | 'during';
+  appRunning: boolean;
+  appCpuPercent: number | null;
+  deviceCpuPercent: number | null;
+  threads: number | null;
+  /** Threads across the whole device, including when the app is not running yet. */
+  deviceThreads?: number | null;
+  processCount: number | null;
+  hotThreads: Array<{ name: string; cpuPercent: number }>;
+}
+
+export interface AutoTourStep {
+  screen: string;
+  action: string;
+  durationMs: number;
+  ok: boolean;
+  detail: string;
+}
+
 export interface SessionData {
   schemaVersion: string;
   sessionId: string;
@@ -621,6 +642,12 @@ export interface SessionData {
   status: SessionStatus;
   samplingMode: SamplingMode;
   samplingIntervalMs: number;
+  /** Manual leaves the phone to the user. Auto taps through the app and walks the tool screens. */
+  captureMode?: 'manual' | 'auto';
+  /** App and device CPU, plus thread counts, before the app was opened and again while it was launching. */
+  launchComparison?: { before: LaunchCpuSnapshot; during: LaunchCpuSnapshot | null };
+  /** Screens and controls the automatic tour exercised, with how long each screen took to show. */
+  autoTour?: AutoTourStep[];
   /** Device CPU cost of the profiler. Null when the OS did not report it. */
   monitoringOverheadCpuPct: number | null;
   /** Device RAM cost of the profiler. Null when the OS did not report it. */

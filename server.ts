@@ -31,6 +31,7 @@ import {
   selfTestProfile,
   startAndroidProfile,
   startIosProfile,
+  setCaptureMode,
   startReplayProfile,
   stopProfile,
   withCollectorLock,
@@ -389,6 +390,15 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/profile/mode', (req, res) => {
+    try {
+      const mode = req.body?.captureMode === 'auto' ? 'auto' : 'manual';
+      res.json(setCaptureMode(String(req.body?.sessionId ?? ''), mode));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Could not change capture mode' });
+    }
+  });
+
   app.post('/api/profile/stop', async (req, res) => {
     try {
       const session = await stopProfile(String(req.body?.sessionId ?? ''));
@@ -478,6 +488,37 @@ async function startServer(): Promise<void> {
       return;
     }
     res.sendFile(full);
+  });
+
+  app.post('/api/sessions/:id/auto-tour', async (req, res) => {
+    const safeId = req.params.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const steps = Array.isArray(req.body?.steps) ? req.body.steps : null;
+    if (!steps) {
+      res.status(400).json({ error: 'Auto tour steps are required' });
+      return;
+    }
+    try {
+      await withCollectorLock(safeId, async () => {
+        const session = readSessionFile(safeId);
+        if (!session) {
+          res.status(404).json({ error: 'Session not found' });
+          return;
+        }
+        const cleaned = steps.slice(0, 240).map((step: { screen?: string; action?: string; durationMs?: number; ok?: boolean; detail?: string }) => ({
+          screen: String(step.screen ?? '').slice(0, 80),
+          action: String(step.action ?? '').slice(0, 120),
+          durationMs: Number.isFinite(Number(step.durationMs)) ? Math.max(0, Math.round(Number(step.durationMs))) : 0,
+          ok: step.ok === true,
+          detail: String(step.detail ?? '').slice(0, 240),
+        }));
+        const deviceSteps = (session.autoTour ?? []).filter((step) => step.action.startsWith('tap ') || step.action === 'scroll');
+        session.autoTour = [...deviceSteps, ...cleaned].slice(-240);
+        writeSessionToDisk(session);
+        res.json(session);
+      });
+    } catch (error) {
+      if (!res.headersSent) res.status(400).json({ error: error instanceof Error ? error.message : 'Could not save the auto tour' });
+    }
   });
 
   app.get('/api/sessions/:id', (req, res) => {

@@ -16,7 +16,9 @@
 
 4. Click **Refresh devices**. Choose the phone. Click **Load apps** and pick the package, or type the package name.
 
-5. Check the authorization box. Click **Start device profile**.
+5. Choose **Manual** or **Auto**. Check the authorization box. Click **Start device profile**.
+
+**Manual** leaves the phone to you. **Auto** starts with the capture: the dashboard opens every page, times the render, opens each section tab, and clicks safe controls. On Android it also taps through the profiled app and skips pay, transfer, and password controls. Before the app is opened, and again while it is launching, the collector records app CPU, device CPU, app threads, and device threads.
 
 The collector samples on the selected interval (2s, 1s, or 250ms). Each sample shells out to `adb` for `dumpsys` and `/proc`. Deep mode waits on that round trip, so it will not always hit 250ms.
 

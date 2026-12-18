@@ -28,6 +28,8 @@ import { ReportsExportView } from './components/ReportsExportView';
 import { SessionsCompareView } from './components/SessionsCompareView';
 import { SettingsDevicesView } from './components/SettingsDevicesView';
 import { TracesJourneysView } from './components/TracesJourneysView';
+import { isSafeTourControl } from './lib/collectors/uiExplore';
+import type { AutoTourStep } from './lib/types';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
 import { evaluatePointAlerts, filterSessionsByRetention, sanitizeTelemetryText } from './lib/analytics';
 import { DEFAULT_SETTINGS, SEED_DEVICES } from './lib/seedSessions';
@@ -113,6 +115,14 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [captureMode, setCaptureMode] = useState<'manual' | 'auto'>(() => {
+    try {
+      return localStorage.getItem('mpidp.live.captureMode') === 'auto' ? 'auto' : 'manual';
+    } catch {
+      return 'manual';
+    }
+  });
+  const tourForSession = useRef<string | null>(null);
 
   // Hydrate from Express local storage backend on mount
   useEffect(() => {
@@ -274,6 +284,89 @@ export default function App() {
     setIsStreaming(session.status === 'running');
     setActiveTab('live');
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('mpidp.live.captureMode', captureMode);
+    } catch {
+      // The mode still applies for this page even if storage is blocked.
+    }
+    if (!activeSessionId || !isStreaming) return;
+    void fetch('/api/profile/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: activeSessionId, captureMode }),
+    });
+  }, [captureMode, activeSessionId, isStreaming]);
+
+  useEffect(() => {
+    if (!isStreaming || captureMode !== 'auto' || !activeSessionId) return;
+    if (tourForSession.current === activeSessionId) return;
+    tourForSession.current = activeSessionId;
+    let cancelled = false;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const run = async () => {
+      const steps: AutoTourStep[] = [];
+      for (const item of NAV_ITEMS) {
+        if (cancelled) return;
+        const started = performance.now();
+        setActiveTab(item.id);
+        let page: Element | null = null;
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          await sleep(50);
+          page = document.querySelector(`[data-page="${item.id}"]`);
+          if (page && (page.textContent?.trim().length ?? 0) > 20) break;
+        }
+        const renderMs = Math.round(performance.now() - started);
+        steps.push({
+          screen: item.label,
+          action: `open ${item.label}`,
+          durationMs: renderMs,
+          ok: Boolean(page),
+          detail: page ? `Shown in ${renderMs} ms.` : 'The screen did not render.',
+        });
+        const buttons = page ? [...page.querySelectorAll('button')] : [];
+        const tabs = buttons.filter((button) => button.getAttribute('role') === 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
+        const controls = buttons.filter((button) => button.getAttribute('role') !== 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
+        let clicked = 0;
+        for (const button of [...tabs, ...controls.slice(0, 8)]) {
+          if (cancelled) return;
+          const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          const clickStarted = performance.now();
+          button.click();
+          const clickMs = Math.round(performance.now() - clickStarted);
+          clicked += 1;
+          await sleep(button.getAttribute('role') === 'tab' ? 180 : 120);
+          steps.push({
+            screen: item.label,
+            action: button.getAttribute('role') === 'tab' ? `section ${label}` : `click ${label}`,
+            durationMs: clickMs,
+            ok: true,
+            detail: `${label} responded in ${clickMs} ms.`,
+          });
+        }
+        const openStep = steps.find((step) => step.screen === item.label && step.action === `open ${item.label}`);
+        if (openStep && page) openStep.detail = `Shown in ${renderMs} ms. Exercised ${clicked} control${clicked === 1 ? '' : 's'}.`;
+      }
+      if (cancelled) return;
+      setActiveTab('live');
+      try {
+        const res = await fetch(`/api/sessions/${activeSessionId}/auto-tour`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ steps }),
+        });
+        const body = (await res.json()) as SessionData & { error?: string };
+        if (res.ok) setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      } catch {
+        setStreamNotice('The screen tour finished, but the results were not saved.');
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [isStreaming, captureMode, activeSessionId]);
 
   const handleStartStream = async () => {
     const source = activeSession?.collectionSource;
@@ -598,6 +691,7 @@ export default function App() {
           categories: payload.categories,
           authorizedConsent: payload.authorizedConsent,
           samplingMode: settings.samplingMode,
+          captureMode,
         }),
       });
       const body = (await res.json()) as SessionData & { error?: string };
@@ -876,7 +970,7 @@ export default function App() {
         )}
 
         {/* Viewport Content */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main data-page={activeTab} className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           {loading ? (
             <div className="space-y-4">
               <div className="h-10 w-64 rounded-lg bg-slate-200 animate-pulse" />
@@ -889,7 +983,7 @@ export default function App() {
             </div>
           ) : sessions.length === 0 ? (
             activeTab === 'live' ? (
-              <DeviceConnectPanel samplingMode={settings.samplingMode} onSessionReady={adoptMeasuredSession} />
+              <DeviceConnectPanel samplingMode={settings.samplingMode} captureMode={captureMode} onCaptureMode={setCaptureMode} onSessionReady={adoptMeasuredSession} />
             ) : (
               <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 space-y-3">
                 <p>No sessions yet. The phone can already be connected. Start the profile from Live Monitor.</p>
@@ -922,6 +1016,8 @@ export default function App() {
                   disableScreenshots={settings.disableScreenshots}
                   isStreaming={isStreaming}
                   samplingMode={settings.samplingMode}
+                  captureMode={captureMode}
+                  onCaptureMode={setCaptureMode}
                   onStartStream={handleStartStream}
                   onPauseStream={handlePauseStream}
                   onStopAndSave={handleStopAndSave}

@@ -61,6 +61,12 @@ Android:
 
 iOS uses `"platform": "ios"` and the bundle id as `packageName`. `authorizedConsent` must be true. `samplingMode` is `low`, `standard`, or `deep`.
 
+`captureMode` may be `manual` or `auto` on start and replay. Auto walks the dashboard and, on Android, taps the profiled app.
+
+`POST /api/profile/mode` takes `{ "sessionId": "SESSION_ID", "captureMode": "auto" }` and switches a running collector.
+
+`POST /api/sessions/:id/auto-tour` stores the screen timings and clicks from the dashboard tour.
+
 `POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`.
 
 `POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone and capture-replay sessions are refused.

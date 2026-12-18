@@ -35,6 +35,10 @@ The SDK table lists only SDK timings stored on the session. USB profiling does n
 
 This is where a capture starts. The charts stay in this page. **Start device profile** wakes the phone and opens the selected app. Unlock the screen if a passcode is set. A sample is kept when CPU, memory, or battery was read. FPS stays empty until gfxinfo reports frames.
 
+**Manual** leaves the phone and the screens to you. **Auto** starts as soon as capture starts: the tool opens every page, times how long it took to show, clicks safe controls, and on Android taps through the profiled app. Pay, transfer, password, and similar controls are not tapped. The tour result is listed on Live Monitor.
+
+On an Android device profile, **CPU and threads around app launch** shows app CPU, device CPU, app threads, device threads, and the hottest threads from a short read before the app is opened and again while it is launching. If the app was not running yet, app CPU and app threads stay empty and the device figures are still shown. A replay has no separate pre-launch read, so that card stays hidden.
+
 **Connect a device**
 
 - **Refresh devices** calls `GET /api/devices`

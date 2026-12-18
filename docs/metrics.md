@@ -40,6 +40,7 @@ A value is stored only when the device command or the app’s own post contained
 | Disk rate | `/proc/<pid>/io` when it is readable, otherwise foreground plus background bytes from `/proc/uid_io/stats` for the app uid. The first sample uses a second read taken at the start of that sample | Same parser | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | GC pause | New `art` logcat lines that say `GC` and `paused`. The pause is summed. The total GC time is not used | Not in the sample capture | Uncollected |
 | Hottest core | Maximum of the per-core `/proc/stat` deltas | Same parser | Uncollected |
+| Launch CPU and threads | Two `/proc` reads 400 ms apart before the app is opened, and the same pair again after launch. App threads are the task count of every process of the package. Device threads are the `ps -A -T` count, so the before-launch row still has a thread figure when the app is not running | Not in the sample capture | Uncollected |
 
 ## Not collected through adb or libimobiledevice
 

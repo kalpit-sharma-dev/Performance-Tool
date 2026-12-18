@@ -4,6 +4,8 @@ import type { DeviceInfo, SamplingMode, SessionData } from '../lib/types';
 
 interface DeviceConnectPanelProps {
   samplingMode: SamplingMode;
+  captureMode: 'manual' | 'auto';
+  onCaptureMode: (mode: 'manual' | 'auto') => void;
   onSessionReady: (session: SessionData) => void;
 }
 
@@ -13,7 +15,7 @@ interface DeviceScan {
   notes: string[];
 }
 
-export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConnectPanelProps) {
+export function DeviceConnectPanel({ samplingMode, captureMode, onCaptureMode, onSessionReady }: DeviceConnectPanelProps) {
   const [scan, setScan] = useState<DeviceScan | null>(null);
   const [serial, setSerial] = useState('');
   const [apps, setApps] = useState<Array<{ packageName: string; versionName: string }>>([]);
@@ -95,6 +97,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
           name: `${selected.model} live profile`,
           authorizedConsent: true,
           samplingMode,
+          captureMode,
         }),
       });
       const body = (await res.json()) as SessionData & { error?: string };
@@ -121,7 +124,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
       const res = await fetch('/api/profile/replay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Android capture replay', samplingMode }),
+        body: JSON.stringify({ name: 'Android capture replay', samplingMode, captureMode }),
       });
       const body = (await res.json()) as SessionData & { error?: string };
       if (!res.ok) {
@@ -215,6 +218,29 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
             Load apps
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-semibold text-slate-700">Start as</span>
+        <button
+          type="button"
+          onClick={() => onCaptureMode('manual')}
+          className={`rounded-lg px-3 py-1.5 font-semibold ${captureMode === 'manual' ? 'bg-slate-900 text-white' : 'border border-slate-300 text-slate-700'}`}
+        >
+          Manual
+        </button>
+        <button
+          type="button"
+          onClick={() => onCaptureMode('auto')}
+          className={`rounded-lg px-3 py-1.5 font-semibold ${captureMode === 'auto' ? 'bg-blue-600 text-white' : 'border border-slate-300 text-slate-700'}`}
+        >
+          Auto
+        </button>
+        <span className="text-slate-500">
+          {captureMode === 'auto'
+            ? 'After capture starts, every screen is opened and timed, and safe controls are clicked. On Android the profiled app is tapped too, except payment and password controls.'
+            : 'You drive the phone and the screens while samples are collected.'}
+        </span>
       </div>
 
       <label className="flex items-start gap-2 text-xs text-slate-700">

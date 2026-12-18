@@ -25,6 +25,8 @@ interface LiveProfilerViewProps {
   disableScreenshots: boolean;
   isStreaming: boolean;
   samplingMode: SamplingMode;
+  captureMode: 'manual' | 'auto';
+  onCaptureMode: (mode: 'manual' | 'auto') => void;
   onStartStream: () => void;
   onPauseStream: () => void;
   onStopAndSave: () => void;
@@ -276,6 +278,8 @@ export function LiveProfilerView({
   disableScreenshots,
   isStreaming,
   samplingMode,
+  captureMode,
+  onCaptureMode,
   onStartStream,
   onPauseStream,
   onStopAndSave,
@@ -444,7 +448,49 @@ export function LiveProfilerView({
 
   return (
     <div className="space-y-4">
-      <DeviceConnectPanel samplingMode={samplingMode} onSessionReady={onSessionReady} />
+      <DeviceConnectPanel samplingMode={samplingMode} captureMode={captureMode} onCaptureMode={onCaptureMode} onSessionReady={onSessionReady} />
+      {session.launchComparison && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">CPU and threads around app launch</h2>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            {(['before', 'during'] as const).map((phase) => {
+              const snap = phase === 'before' ? session.launchComparison?.before : session.launchComparison?.during;
+              return (
+                <div key={phase} className="rounded-lg bg-slate-50 px-3 py-2 font-mono">
+                  <div className="font-sans font-semibold text-slate-800">{phase === 'before' ? 'Before launch' : 'During launch'}</div>
+                  {!snap ? (
+                    <div className="mt-1 text-slate-500">UNAVAIL</div>
+                  ) : (
+                    <div className="mt-1 space-y-0.5 text-slate-700">
+                      <div>App CPU {snap.appCpuPercent == null ? 'UNAVAIL' : `${snap.appCpuPercent}%`}</div>
+                      <div>Device CPU {snap.deviceCpuPercent == null ? 'UNAVAIL' : `${snap.deviceCpuPercent}%`}</div>
+                      <div>App threads {snap.threads == null ? 'UNAVAIL' : snap.threads}</div>
+                      <div>Device threads {snap.deviceThreads == null ? 'UNAVAIL' : snap.deviceThreads}</div>
+                      <div>Processes {snap.processCount == null ? 'UNAVAIL' : snap.processCount}</div>
+                      <div>{snap.appRunning ? 'App process was running' : 'App process was not running'}</div>
+                      {snap.hotThreads.length > 0 && (
+                        <div>Hot threads {snap.hotThreads.map((thread) => `${thread.name} ${thread.cpuPercent}%`).join(', ')}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {(session.autoTour?.length ?? 0) > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">Automatic tour</h2>
+          <ul className="mt-2 max-h-48 space-y-1 overflow-auto font-mono text-slate-700">
+            {session.autoTour?.map((step, index) => (
+              <li key={`${step.screen}-${step.action}-${index}`}>
+                {step.ok ? 'OK' : 'FAIL'} · {step.screen} · {step.action} · {step.durationMs} ms · {step.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {streamNotice && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">{streamNotice}</div>
       )}

@@ -15,13 +15,18 @@ import {
 } from './androidEvents';
 import { parseHttpExchanges, parseOsStateLines } from './httpCalls';
 import { resolveAdb, resolveHostTool } from './hostTools';
+import { nextUiTap, parseUiAutomator } from './uiExplore';
+import type { LaunchCpuSnapshot } from '../types';
 import {
   parseAndroidOsFacts,
   parseAdbDevices,
   batteryPowerMw,
   gpuPercentFromCounters,
+  appCpuPercentFromTicks,
+  deviceCpuPercentFromProc,
   parseAndroidSample,
   parseAppCpuTicks,
+  parseCpuThreads,
   parseGpuSample,
   parseThreadCount,
   parseUidIoStats,
@@ -79,6 +84,9 @@ interface ActiveJob {
   prevWriteOps: number | null;
   prevGpuBusy?: number | null;
   prevGpuTotal?: number | null;
+  captureMode?: 'manual' | 'auto';
+  exploreCount?: number;
+  explored?: Set<string>;
   samplesTaken: number;
   warned: Set<string>;
   seenLogs: Set<string>;
@@ -96,6 +104,7 @@ export interface ProfileStartRequest {
   categories?: string[];
   authorizedConsent?: boolean;
   samplingMode?: TelemetrySettings['samplingMode'];
+  captureMode?: 'manual' | 'auto';
 }
 
 const jobs = new Map<string, ActiveJob>();
@@ -332,6 +341,93 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
       networkSpeed: 'available',
     },
   };
+}
+
+async function sampleLaunchCpu(serial: string, packageName: string, phase: LaunchCpuSnapshot['phase']): Promise<LaunchCpuSnapshot> {
+  const blob = await adbShell(
+    serial,
+    [
+      'echo ---STAT1---',
+      'cat /proc/stat',
+      'echo ---APP1---',
+      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; echo "TASKS:$(ls "$d/task" 2>/dev/null | wc -l)"; esac; done`,
+      'sleep 0.4',
+      'echo ---STAT2---',
+      'cat /proc/stat',
+      'echo ---APP2---',
+      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; echo "TASKS:$(ls "$d/task" 2>/dev/null | wc -l)"; esac; done`,
+      'echo ---CPUINFO---',
+      'dumpsys cpuinfo',
+      'echo "DEVTHREADS:$(ps -A -T 2>/dev/null | wc -l)"',
+      'clk=$(getconf CLK_TCK 2>/dev/null)',
+      'echo "CLK:${clk:-100}"',
+    ].join('\n'),
+    15000
+  );
+  const sections = splitMarkedSections(`\n${blob}`);
+  const ticks1 = parseAppCpuTicks(sections.APP1 ?? '');
+  const ticks2 = parseAppCpuTicks(sections.APP2 ?? '');
+  const clk = Number((sections.CPUINFO ?? '').match(/CLK:(\d+)/)?.[1] ?? 100);
+  const taskLines = (sections.APP2 ?? '').match(/TASKS:\s*(\d+)/g) ?? [];
+  const threads = taskLines.reduce((sum, line) => sum + Number(line.replace(/TASKS:\s*/, '')), 0);
+  const processCount = Object.keys(ticks2).length;
+  const deviceThreadLines = Number((sections.CPUINFO ?? '').match(/DEVTHREADS:\s*(\d+)/)?.[1] ?? '');
+  const deviceThreads = Number.isFinite(deviceThreadLines) && deviceThreadLines > 1 ? deviceThreadLines - 1 : null;
+  const hotThreads = parseCpuThreads(sections.CPUINFO ?? '', packageName, 400)
+    .filter((thread) => thread.name !== 'process')
+    .sort((left, right) => right.cpuPercent - left.cpuPercent)
+    .slice(0, 6)
+    .map((thread) => ({ name: thread.name, cpuPercent: thread.cpuPercent }));
+  return {
+    at: new Date().toISOString(),
+    phase,
+    appRunning: processCount > 0,
+    appCpuPercent: appCpuPercentFromTicks(ticks1, ticks2, 400, clk),
+    deviceCpuPercent: deviceCpuPercentFromProc(sections.STAT1 ?? '', sections.STAT2 ?? ''),
+    threads: processCount > 0 ? threads : null,
+    deviceThreads,
+    processCount: processCount > 0 ? processCount : null,
+    hotThreads,
+  };
+}
+
+async function exploreAndroidUi(job: ActiveJob, session: SessionData): Promise<void> {
+  if (!job.serial || (job.exploreCount ?? 0) >= 30) return;
+  const serial = job.serial;
+  await execCommand(adbBin(), ['-s', serial, 'shell', 'uiautomator', 'dump', '/sdcard/mpidp-ui.xml'], 8000);
+  const dump = await execCommand(adbBin(), ['-s', serial, 'shell', 'cat', '/sdcard/mpidp-ui.xml'], 5000);
+  if (dump.missing || dump.code !== 0) {
+    pushLog(session, 'WARN', 'Auto', 'uiautomator dump was not available, so the app was not tapped.', session.metrics.at(-1)?.offsetMs ?? 0);
+    job.exploreCount = 30;
+    return;
+  }
+  job.explored ??= new Set();
+  const tap = nextUiTap(parseUiAutomator(String(dump.stdout), job.packageName), job.explored);
+  if (!tap) {
+    await execCommand(adbBin(), ['-s', serial, 'shell', 'input', 'swipe', '540', '1400', '540', '500', '300'], 4000);
+    job.exploreCount = (job.exploreCount ?? 0) + 1;
+    session.autoTour = [
+      ...(session.autoTour ?? []),
+      { screen: job.packageName, action: 'scroll', durationMs: 0, ok: true, detail: 'No new control was visible, so the screen was scrolled.' },
+    ].slice(-80);
+    return;
+  }
+  job.explored.add(`${tap.label}:${tap.x}:${tap.y}`);
+  const started = Date.now();
+  const tapped = await execCommand(adbBin(), ['-s', serial, 'shell', 'input', 'tap', String(tap.x), String(tap.y)], 4000);
+  job.exploreCount = (job.exploreCount ?? 0) + 1;
+  const ok = !tapped.missing && tapped.code === 0;
+  session.autoTour = [
+    ...(session.autoTour ?? []),
+    {
+      screen: job.packageName,
+      action: `tap ${tap.label}`,
+      durationMs: Date.now() - started,
+      ok,
+      detail: ok ? `Tapped ${tap.label} at ${tap.x},${tap.y}.` : 'The tap command failed.',
+    },
+  ].slice(-80);
+  pushLog(session, ok ? 'INFO' : 'WARN', 'Auto', ok ? `Tapped ${tap.label}` : `Could not tap ${tap.label}`, session.metrics.at(-1)?.offsetMs ?? 0);
 }
 
 async function launchAndroidPackage(serial: string, packageName: string): Promise<string> {
@@ -955,6 +1051,9 @@ async function tick(sessionId: string): Promise<void> {
         if (job.kind === 'capture-replay') await appendReplaySample(job, session);
         else if (job.kind === 'adb') await appendAndroidSample(job, session);
         else await appendIosSample(job, session);
+        if (job.captureMode === 'auto' && job.kind === 'adb' && job.samplesTaken % 2 === 0) {
+          await exploreAndroidUi(job, session);
+        }
       } catch (error) {
         pushLog(session, 'ERROR', 'Collector', error instanceof Error ? error.message : 'Sample failed', session.metrics.at(-1)?.offsetMs ?? 0);
       }
@@ -1342,6 +1441,14 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     overheadNote:
       'Host round-trip time is recorded per sample. On-device collector CPU is not separated from the app under test, so overhead CPU stays 0 until a differential measurement is taken.',
   });
+  const captureMode = input.captureMode === 'auto' ? 'auto' : 'manual';
+  session.captureMode = captureMode;
+  let beforeLaunch: LaunchCpuSnapshot | null = null;
+  try {
+    beforeLaunch = await sampleLaunchCpu(serial, packageName, 'before');
+  } catch (error) {
+    pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'CPU before launch was not read', 0);
+  }
   let opened = '';
   try {
     opened = await launchAndroidPackage(serial, packageName);
@@ -1349,6 +1456,13 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     opened = '';
     pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'Could not open the app', 0);
   }
+  let duringLaunch: LaunchCpuSnapshot | null = null;
+  try {
+    duringLaunch = await sampleLaunchCpu(serial, packageName, 'during');
+  } catch (error) {
+    pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'CPU during launch was not read', 0);
+  }
+  if (beforeLaunch) session.launchComparison = { before: beforeLaunch, during: duringLaunch };
   pushLog(
     session,
     'INFO',
@@ -1377,6 +1491,9 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     prevWriteBytes: null,
     prevReadOps: null,
     prevWriteOps: null,
+    captureMode,
+    exploreCount: 0,
+    explored: new Set(),
     samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
@@ -1417,6 +1534,7 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     overheadNote:
       'iPhone battery comes from libimobiledevice. Process CPU, memory, display FPS, network bytes, and disk bytes come from pymobiledevice3 when Developer Mode is on. Jank counts, layout time, and Java heap are not provided by those tools.',
   });
+  session.captureMode = input.captureMode === 'auto' ? 'auto' : 'manual';
   let openedIos = false;
   if (session.application.packageName && session.application.packageName !== 'unknown.ios.app') {
     const launched = await runPymobiledevice(['developer', 'dvt', 'launch', session.application.packageName, '--udid', serial], 20000);
@@ -1514,6 +1632,7 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     serial: null,
     overheadNote: 'Samples are parsed from recorded dumpsys, gfxinfo, meminfo, battery, and /proc/stat text. They are not random placeholders.',
   });
+  session.captureMode = input.captureMode === 'auto' ? 'auto' : 'manual';
   const job: ActiveJob = {
     sessionId: session.sessionId,
     kind: 'capture-replay',
@@ -1559,6 +1678,16 @@ export async function pauseProfile(sessionId: string): Promise<SessionData> {
   });
 }
 
+export function setCaptureMode(sessionId: string, mode: 'manual' | 'auto'): SessionData {
+  const session = requireStore().readSession(sessionId);
+  if (!session) throw new Error('Session not found');
+  session.captureMode = mode;
+  requireStore().writeSession(session);
+  const job = jobs.get(sessionId);
+  if (job) job.captureMode = mode;
+  return session;
+}
+
 export async function resumeProfile(sessionId: string): Promise<SessionData> {
   const existing = requireStore().readSession(sessionId);
   if (!existing) throw new Error('Session not found');
@@ -1587,6 +1716,9 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
     prevWriteBytes: null,
     prevReadOps: null,
     prevWriteOps: null,
+    captureMode: existing.captureMode === 'auto' ? 'auto' : 'manual',
+    exploreCount: existing.autoTour?.filter((step) => step.action.startsWith('tap ') || step.action === 'scroll').length ?? 0,
+    explored: new Set(),
     samplesTaken: 0,
       warned: new Set(),
       seenLogs: new Set(existing.logs.map((log) => log.message)),

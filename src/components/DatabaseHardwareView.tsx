@@ -82,7 +82,9 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
           </div>
           <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
             {summary
-              ? `${summary.readOpsCount} reads · ${summary.writeOpsCount} writes${summary.excessiveDiskWritesWarning ? ' · Excessive write burst' : ''}`
+              ? summary.readOpsCount === 0 && summary.writeOpsCount === 0 && (summary.fileReadMb > 0 || summary.fileWriteMb > 0)
+                ? 'Read and write operation counts were not reported. The megabytes above are the bytes collected.'
+                : `${summary.readOpsCount} reads · ${summary.writeOpsCount} writes${summary.excessiveDiskWritesWarning ? ' · Excessive write burst' : ''}`
               : 'File I/O was not collected for this session'}
           </p>
         </div>
