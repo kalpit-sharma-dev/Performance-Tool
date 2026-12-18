@@ -17,10 +17,10 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
   const metrics = session.metrics;
   const first = metrics[0];
   const latest = metrics[metrics.length - 1];
-  const energyValues = metrics.map((m) => m.energyScore).filter((value): value is number => value != null);
+  const powerValues = metrics.map((m) => m.devicePowerMw).filter((value): value is number => value != null);
   const tempValues = metrics.map((m) => m.batteryTempC).filter((value): value is number => value != null);
-  const avgEnergy = energyValues.length ? energyValues.reduce((sum, value) => sum + value, 0) / energyValues.length : null;
-  const peakEnergy = energyValues.length ? Math.max(...energyValues) : null;
+  const avgPower = powerValues.length ? powerValues.reduce((sum, value) => sum + value, 0) / powerValues.length : null;
+  const peakPower = powerValues.length ? Math.max(...powerValues.map((value) => Math.abs(value))) : null;
   const maxTemp = tempValues.length ? Math.max(...tempValues) : null;
   const drainPct =
     first?.batteryPercent != null && latest?.batteryPercent != null
@@ -72,14 +72,14 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Energy Impact Score</span>
+            <span>Device power</span>
             <BatteryCharging className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {avgEnergy == null ? 'N/A' : `${avgEnergy.toFixed(0)} pts`} <span className="text-xs font-normal text-slate-500">avg</span>
+            {avgPower == null ? 'N/A' : `${avgPower.toFixed(0)} mW`} <span className="text-xs font-normal text-slate-500">avg</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Peak {peakEnergy == null ? 'N/A' : `${peakEnergy.toFixed(0)} pts`} · App mAh {latest?.appBatteryMah == null ? 'N/A' : latest.appBatteryMah.toFixed(2)} · {session.device.capabilities.batteryDrainApp}
+            Peak {peakPower == null ? 'N/A' : `${peakPower.toFixed(0)} mW`} · App mAh {latest?.appBatteryMah == null ? 'N/A' : latest.appBatteryMah.toFixed(2)} · {session.device.capabilities.batteryDrainApp}
           </p>
         </div>
 
@@ -158,8 +158,8 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
               <dd className="font-mono font-semibold text-slate-900">{latest?.appBatteryMah == null ? 'N/A' : `${latest.appBatteryMah.toFixed(2)} mAh`}</dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-600">Energy estimate</dt>
-              <dd className="font-mono font-semibold text-slate-900">{latest?.energyScore == null ? 'N/A' : `${latest.energyScore.toFixed(0)} pts`}</dd>
+              <dt className="text-slate-600">Device power</dt>
+              <dd className="font-mono font-semibold text-slate-900">{latest?.devicePowerMw == null ? 'N/A' : `${latest.devicePowerMw.toFixed(0)} mW`}</dd>
             </div>
           </dl>
         </div>

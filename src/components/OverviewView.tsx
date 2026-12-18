@@ -166,7 +166,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
               {latest?.batteryPercent == null ? 'N/A' : `${latest.batteryPercent.toFixed(0)}%`}
             </span>
             <span className="text-xs font-mono tabular-nums text-slate-500">
-              Energy {latest?.energyScore == null ? 'N/A' : latest.energyScore.toFixed(0)} pts
+              Power {latest?.devicePowerMw == null ? 'N/A' : `${latest.devicePowerMw.toFixed(0)} mW`}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">

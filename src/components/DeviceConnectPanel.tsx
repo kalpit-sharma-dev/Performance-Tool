@@ -118,33 +118,6 @@ export function DeviceConnectPanel({ samplingMode, captureMode, onCaptureMode, o
     }
   };
 
-  const replay = async () => {
-    setBusy('Replaying capture');
-    try {
-      const res = await fetch('/api/profile/replay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Android capture replay', samplingMode, captureMode }),
-      });
-      const body = (await res.json()) as SessionData & { error?: string };
-      if (!res.ok) {
-        setMessage(body.error || 'Replay failed');
-        return;
-      }
-      const first = body.metrics[0];
-      setMessage(
-        first
-          ? `Replay sample: ${first.fps} FPS, ${first.appCpuPercent}% app CPU, ${first.appMemoryMb} MB PSS, ${first.renderJanks} janks on ${first.activeScreen}.`
-          : 'Replay started.'
-      );
-      onSessionReady(body);
-    } catch {
-      setMessage('Profiler API is unreachable.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -258,15 +231,6 @@ export function DeviceConnectPanel({ samplingMode, captureMode, onCaptureMode, o
         >
           <Play className="h-3.5 w-3.5" />
           {busy ?? 'Start device profile'}
-        </button>
-        <button
-          type="button"
-          data-testid="replay-capture"
-          onClick={() => void replay()}
-          disabled={Boolean(busy)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-        >
-          Replay sample capture
         </button>
       </div>
 

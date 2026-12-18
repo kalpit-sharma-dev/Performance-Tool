@@ -89,7 +89,7 @@ const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'signalDbm', label: 'Signal dBm', unit: 'dBm', group: 'Network', color: '#BE123C', maxScale: 0, info: 'Wi-Fi RSSI, or cellular RSRP/RSSI. More negative is a weaker signal.' },
   { key: 'diskReadKb', label: 'Disk read KB/s', unit: 'KB/s', group: 'Network', color: '#B45309', maxScale: 4000, info: 'App storage read rate. Uses /proc/pid/io, or /proc/uid_io/stats when the process file is denied.' },
   { key: 'diskWriteKb', label: 'Disk write KB/s', unit: 'KB/s', group: 'Network', color: '#78350F', maxScale: 4000, info: 'App storage write rate. Uses /proc/pid/io, or /proc/uid_io/stats when the process file is denied.' },
-  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Estimate from app CPU, radio bytes, and temperature. Device power mW is the measured battery power.' },
+  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Left empty. Android does not report an app energy score. Device power mW is current times voltage from the battery.' },
   { key: 'batteryPercent', label: 'Battery %', unit: '%', group: 'Energy', color: '#15803D', maxScale: 100, info: 'Battery level reported by the device' },
   { key: 'batteryTempC', label: 'Battery °C', unit: '°C', group: 'Energy', color: '#EA580C', maxScale: 60, info: 'Battery temperature' },
   { key: 'batteryCurrentMa', label: 'Battery current mA', unit: 'mA', group: 'Energy', color: '#166534', maxScale: 2000, info: 'Signed current from dumpsys battery or the power supply. Negative means the battery is discharging.' },
@@ -146,7 +146,7 @@ const DEFAULT_ENABLED: Record<MetricSeriesKey, boolean> = {
   signalDbm: false,
   diskReadKb: false,
   diskWriteKb: false,
-  energyScore: true,
+  energyScore: false,
   batteryPercent: true,
   batteryTempC: false,
   batteryCurrentMa: false,
@@ -834,7 +834,7 @@ export function LiveProfilerView({
             </div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
               <span>Scales: CPU 0–700% · Memory 0–1200 MB · Render 0–65 FPS / 140 Janks</span>
-              <span>Network 0–600 KB/s · Energy 0–900 pts</span>
+              <span>Network 0–600 KB/s · Device power mW</span>
             </div>
 
             {visiblePoints.length === 0 ? (

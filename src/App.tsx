@@ -32,47 +32,9 @@ import { isSafeTourControl } from './lib/collectors/uiExplore';
 import { TimeSeriesChart } from './components/TimeSeriesChart';
 import type { AutoTourStep } from './lib/types';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
-import { evaluatePointAlerts, filterSessionsByRetention, sanitizeTelemetryText } from './lib/analytics';
-import { DEFAULT_SETTINGS, SEED_DEVICES } from './lib/seedSessions';
-import type { DeviceInfo, MetricPoint, PerfettoTraceData, SessionAttachment, SessionData, TelemetrySettings } from './lib/types';
-
-function ingestPoint(
-  last: MetricPoint | undefined,
-  offsetMs: number,
-  payload: { appCpuPercent: number; appMemoryMb: number; fps: number }
-): MetricPoint {
-  return {
-    timestamp: new Date().toISOString(),
-    offsetMs,
-    appCpuPercent: payload.appCpuPercent,
-    deviceCpuPercent: last?.deviceCpuPercent ?? null,
-    threads: last?.threads ?? null,
-    appMemoryMb: payload.appMemoryMb,
-    deviceMemoryMb: last?.deviceMemoryMb ?? null,
-    dalvikMemoryMb: last?.dalvikMemoryMb ?? null,
-    nativeMemoryMb: last?.nativeMemoryMb ?? null,
-    heapUsedMb: last?.heapUsedMb ?? null,
-    heapAllocatedMb: last?.heapAllocatedMb ?? null,
-    gcCount: last?.gcCount ?? null,
-    gcPauseMs: last?.gcPauseMs ?? null,
-    fps: payload.fps,
-    renderJanks: last?.renderJanks ?? 0,
-    layoutMeasureMs: last?.layoutMeasureMs ?? null,
-    drawTimeMs: last?.drawTimeMs ?? null,
-    inputEventsMs: last?.inputEventsMs ?? null,
-    animationsMs: last?.animationsMs ?? null,
-    networkUploadKb: last?.networkUploadKb ?? null,
-    networkDownloadKb: last?.networkDownloadKb ?? null,
-    energyScore: last?.energyScore ?? null,
-    batteryPercent: last?.batteryPercent ?? null,
-    batteryTempC: last?.batteryTempC ?? null,
-    thermalState: last?.thermalState ?? null,
-    chargingState: last?.chargingState ?? null,
-    networkType: last?.networkType ?? null,
-    networkSpeedMbps: last?.networkSpeedMbps ?? null,
-    activeScreen: last?.activeScreen ?? 'Unknown',
-  };
-}
+import { evaluatePointAlerts, filterSessionsByRetention } from './lib/analytics';
+import { DEFAULT_SETTINGS } from './lib/seedSessions';
+import type { DeviceInfo, PerfettoTraceData, SessionAttachment, SessionData, TelemetrySettings } from './lib/types';
 
 type NavTab =
   | 'overview'
@@ -138,7 +100,7 @@ export default function App() {
             settings: TelemetrySettings;
           };
           if (!cancelled && Array.isArray(data.sessions)) {
-            const captured = data.sessions.filter((session) => session.collectionSource !== 'recorded-example');
+            const captured = data.sessions.filter((session) => session.collectionSource === 'adb' || session.collectionSource === 'ios' || session.collectionSource === 'sdk-ingest');
             setSessions(captured);
             setDevices(data.devices || []);
             setDeviceNotes(Array.isArray((data as { deviceNotes?: string[] }).deviceNotes) ? (data as { deviceNotes?: string[] }).deviceNotes ?? [] : []);
@@ -158,7 +120,7 @@ export default function App() {
           if (cached) {
             const parsed = JSON.parse(cached) as SessionData[];
             if (Array.isArray(parsed)) {
-              const captured = parsed.filter((session) => session.collectionSource !== 'recorded-example');
+              const captured = parsed.filter((session) => session.collectionSource === 'adb' || session.collectionSource === 'ios' || session.collectionSource === 'sdk-ingest');
               setSessions(captured);
               setActiveSessionId(captured[0]?.sessionId ?? '');
             }
@@ -240,7 +202,7 @@ export default function App() {
     const pull = async () => {
       const current = sessionsRef.current.find((session) => session.sessionId === activeSessionId);
       const source = current?.collectionSource;
-      if (source !== 'adb' && source !== 'ios' && source !== 'capture-replay') return;
+      if (source !== 'adb' && source !== 'ios') return;
       try {
         const res = await fetch(`/api/sessions/${encodeURIComponent(activeSessionId)}`);
         if (!res.ok || cancelled) return;
@@ -395,8 +357,8 @@ export default function App() {
 
   const handleStartStream = async () => {
     const source = activeSession?.collectionSource;
-    if (source !== 'adb' && source !== 'ios' && source !== 'capture-replay') {
-      setStreamNotice('This session is a recorded example. Connect a device or replay the sample capture to collect CPU, memory, FPS, and render timings.');
+    if (source !== 'adb' && source !== 'ios') {
+      setStreamNotice('Connect a phone and start a device profile to collect CPU, memory, FPS, and render timings.');
       return;
     }
     try {
@@ -616,78 +578,6 @@ export default function App() {
     }
   };
 
-  const handleIngestTestMetric = async (payload: {
-    appCpuPercent: number;
-    appMemoryMb: number;
-    fps: number;
-    logMessage: string;
-  }) => {
-    try {
-      const res = await fetch('/api/ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: activeSession.sessionId,
-          metric: {
-            appCpuPercent: payload.appCpuPercent,
-            appMemoryMb: payload.appMemoryMb,
-            fps: payload.fps,
-          },
-          log: {
-            level: 'INFO',
-            module: 'RemoteAgentSDK',
-            message: payload.logMessage,
-          },
-        }),
-      });
-      if (!res.ok) {
-        const rejected = (await res.json().catch(() => null)) as { error?: string } | null;
-        setStreamNotice(rejected?.error || 'Ingest was rejected');
-        return { maskedFieldsCount: 0 };
-      }
-      const result = (await res.json()) as { maskedFieldsCount: number };
-      const refreshed = await fetch(`/api/sessions/${encodeURIComponent(activeSession.sessionId)}`);
-      if (refreshed.ok) {
-        const updatedSession = (await refreshed.json()) as SessionData;
-        persistSession(updatedSession);
-      }
-      return { maskedFieldsCount: result.maskedFieldsCount };
-    } catch {
-      // Offline only: keep the sample the user typed. Do not copy a demo session.
-    }
-    const masked = settings.maskSensitiveData
-      ? sanitizeTelemetryText(payload.logMessage)
-      : { sanitized: payload.logMessage, maskedCount: 0 };
-    const { sanitized, maskedCount } = masked;
-    updateActiveSession((curr) => {
-      const last = curr.metrics[curr.metrics.length - 1];
-      const offsetMs = (last?.offsetMs ?? 0) + curr.samplingIntervalMs;
-      return {
-        ...curr,
-        metrics: [
-          ...curr.metrics,
-          ingestPoint(last, offsetMs, payload),
-        ],
-        logs: [
-          ...curr.logs,
-          {
-            id: `LOG_${Date.now()}`,
-            timestamp: new Date().toISOString(),
-            offsetMs,
-            level: 'INFO',
-            module: 'RemoteAgentSDK',
-            message: sanitized,
-            threadId: 'agent-1',
-            traceId: `tr_ing_${Date.now()}`,
-            sessionId: curr.sessionId,
-            masked: maskedCount > 0,
-          },
-        ],
-      };
-    });
-    return { maskedFieldsCount: maskedCount };
-  };
-
   const handleCreateSession = async (payload: {
     name: string;
     deviceId: string;
@@ -699,7 +589,7 @@ export default function App() {
   }) => {
     const selectedDevice = devices.find((d) => d.deviceId === payload.deviceId);
     if (!selectedDevice?.connected) {
-      setStreamNotice('That device is not connected. Plug in a phone and refresh devices, or replay the sample capture.');
+      setStreamNotice('That device is not connected. Plug in a phone and refresh devices.');
       return false;
     }
     try {
@@ -893,7 +783,7 @@ export default function App() {
           <div className="font-semibold text-slate-800 truncate">{sessions.length === 0 ? 'No session' : activeSession.device.model}</div>
           <div className="text-slate-500 font-mono truncate">
             {sessions.length === 0
-              ? 'Start a profile or replay a sample capture'
+              ? 'Start a device profile'
               : `${activeSession.device.osName} ${activeSession.device.osVersion} · ${activeSession.application.version}`}
           </div>
           <div className="text-[11px] text-slate-400 font-mono">
@@ -1114,7 +1004,6 @@ export default function App() {
                   settings={settings}
                   onSaveSettings={handleSaveSettings}
                   onApplyRetention={handleApplyRetention}
-                  onIngestTestMetric={handleIngestTestMetric}
                 />
               )}
             </>

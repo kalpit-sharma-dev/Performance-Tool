@@ -319,10 +319,8 @@ export function parseMeminfo(text: string, procMeminfo: string): {
   let heapAllocatedKb: number | null = heapNums.length >= 5 ? heapNums[4] : null;
   let heapUsedKb: number | null = heapNums.length >= 6 ? heapNums[5] : null;
 
-  if ((heapUsedKb === null || heapAllocatedKb === null) && javaKb !== null) {
-    warnings.push('Dalvik/Java heap Size and Alloc columns were missing; heap figures fall back to Java Heap PSS.');
-    heapUsedKb = heapUsedKb ?? javaKb;
-    heapAllocatedKb = heapAllocatedKb ?? javaKb;
+  if ((heapUsedKb === null || heapAllocatedKb === null) && (heapSource || javaKb !== null)) {
+    warnings.push('Dalvik/Java heap Size and Alloc columns were missing, so heap used and allocated stay empty.');
   }
   if (appPssKb === null) warnings.push('dumpsys meminfo had no TOTAL PSS');
 
@@ -782,16 +780,12 @@ export function parseBattery(text: string): {
   };
 }
 
-export function parseThermal(text: string, tempC: number | null): { state: ThermalState; estimated: boolean } {
+export function parseThermal(text: string): { state: ThermalState | null } {
   const match = text.match(/(?:ThermalStatus|mThermalStatus|thermal status)\s*[:=]\s*(\d+)/i);
-  if (!match) {
-    const temp = tempC ?? 0;
-    const state: ThermalState = temp >= 42 ? 'critical' : temp >= 38 ? 'serious' : temp >= 35 ? 'fair' : 'nominal';
-    return { state, estimated: true };
-  }
+  if (!match) return { state: null };
   const code = Number(match[1]);
   const state: ThermalState = code >= 4 ? 'critical' : code === 3 ? 'serious' : code === 2 ? 'fair' : 'nominal';
-  return { state, estimated: false };
+  return { state };
 }
 
 export function parseResumedScreen(activity: string, packageName: string): { screen: string; warnings: string[] } {
@@ -910,7 +904,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
   const memory = parseMeminfo(raw.meminfo, raw.procMeminfo);
   const gfx = parseGfxinfo(raw.gfxinfo, raw.intervalMs, raw.refreshHz ?? 60);
   const battery = parseBattery(raw.battery);
-  const thermal = parseThermal(raw.thermal, battery.tempC);
+  const thermal = parseThermal(raw.thermal);
   const screen = parseResumedScreen(raw.activity, raw.packageName);
   const network = parseNetwork(raw.wifi, raw.telephony);
   warnings.push(
@@ -929,8 +923,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     warnings.push('App CPU is read from /proc and needs one more sample before it can show a rate');
   }
 
-  if (thermal.estimated) {
-    warnings.push('Thermal status was estimated from battery temperature because thermalservice did not report a status code');
+  if (thermal.state == null && raw.thermal.trim()) {
+    warnings.push('thermalservice did not report a status code, so thermal state stays empty');
   }
 
   let uploadKb: number | null = null;
@@ -970,14 +964,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     name: thread.name === 'process' ? 'App process' : thread.name,
     cpuPercent: thread.cpuPercent,
   }));
-  const energyScore =
-    appCpuPercent == null || battery.tempC == null
-      ? null
-      : round(
-          appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
-          1
-        );
-  warnings.push('energyScore is estimated from CPU, radio bytes, and temperature. Android did not attribute coulomb drain to the app.');
+  const energyScore = null;
 
   return {
     ok: true,

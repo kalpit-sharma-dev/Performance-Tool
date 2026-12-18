@@ -465,7 +465,7 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
       perCoreCpu: 'available',
       dalvikHeap: 'available',
       nativeHeap: 'available',
-      batteryDrainApp: 'estimated',
+      batteryDrainApp: 'unavailable',
       thermalState: 'available',
       frameJank: 'available',
       anrDiagnostics: 'available',
@@ -1320,9 +1320,9 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     purgeableMemoryMb: app?.purgeableMb ?? null,
     wiredMemoryMb: app?.wiredMb ?? null,
     dalvikMemoryMb: null,
-    nativeMemoryMb: app?.anonMb ?? null,
-    heapUsedMb: app?.anonMb ?? null,
-    heapAllocatedMb: app?.privateMb ?? null,
+    nativeMemoryMb: null,
+    heapUsedMb: null,
+    heapAllocatedMb: null,
     gcCount: null,
     gcPauseMs: null,
     fps,
@@ -1386,7 +1386,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     appCpu: point.appCpuPercent == null ? session.device.capabilities.appCpu : 'available',
     deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
     perCoreCpu: system.perCoreCpuPercent ? 'available' : session.device.capabilities.perCoreCpu,
-    frameJank: renderJanks == null ? 'unavailable' : 'estimated',
+    frameJank: renderJanks == null ? 'unavailable' : 'available',
     networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
     nativeHeap: point.anonMemoryMb == null && point.nativeMemoryMb == null ? session.device.capabilities.nativeHeap : 'available',
     batteryDrainApp: 'unavailable',
@@ -1805,7 +1805,7 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
         perCoreCpu: 'available',
         dalvikHeap: 'available',
         nativeHeap: 'available',
-        batteryDrainApp: 'estimated',
+        batteryDrainApp: 'unavailable',
         thermalState: 'available',
         frameJank: 'available',
         anrDiagnostics: 'restricted',
@@ -1886,7 +1886,7 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
   if (!existing) throw new Error('Session not found');
   if (existing.status === 'completed') throw new Error('This session is stopped. Start a new profiling session.');
   if (!existing.collector) {
-    throw new Error('This session is a recorded example. Connect a device or replay the sample capture to collect CPU, memory, FPS, and render timings.');
+    throw new Error('This session is a recorded example. Connect a phone and start a device profile to collect CPU, memory, FPS, and render timings.');
   }
   await pauseOtherJobs(sessionId);
   let job = jobs.get(sessionId);

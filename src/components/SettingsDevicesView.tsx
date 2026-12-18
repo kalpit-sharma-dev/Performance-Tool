@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Send, Shield, Smartphone, Sliders } from 'lucide-react';
+import { Check, Copy, Shield, Smartphone, Sliders } from 'lucide-react';
 import { DEFAULT_SCORE_WEIGHTS } from '../lib/analytics';
 import type { DeviceInfo, SessionData, TelemetrySettings } from '../lib/types';
 
@@ -9,7 +9,6 @@ interface SettingsDevicesViewProps {
   settings: TelemetrySettings;
   onSaveSettings: (next: TelemetrySettings) => void;
   onApplyRetention: (retentionDays: number) => Promise<{ purgedIds: string[]; keptCount: number }>;
-  onIngestTestMetric: (payload: { appCpuPercent: number; appMemoryMb: number; fps: number; logMessage: string }) => Promise<{ maskedFieldsCount: number }>;
 }
 
 export function SettingsDevicesView({
@@ -18,7 +17,6 @@ export function SettingsDevicesView({
   settings,
   onSaveSettings,
   onApplyRetention,
-  onIngestTestMetric,
 }: SettingsDevicesViewProps) {
   const [draft, setDraft] = useState<TelemetrySettings>(settings);
 
@@ -28,11 +26,6 @@ export function SettingsDevicesView({
   const [savedFlag, setSavedFlag] = useState(false);
   const [retentionNotice, setRetentionNotice] = useState<string | null>(null);
 
-  const [testCpu, setTestCpu] = useState('72');
-  const [testMem, setTestMem] = useState('540');
-  const [testFps, setTestFps] = useState('38');
-  const [testLog, setTestLog] = useState('hashuserid=usr_hash_9f83c2a1d7 Authorization: Bearer secret_jwt_token_123 otp=994120');
-  const [ingestResult, setIngestResult] = useState<string | null>(null);
   const [copiedCurl, setCopiedCurl] = useState(false);
 
   const weights = draft.scoreWeights ?? DEFAULT_SCORE_WEIGHTS;
@@ -44,20 +37,9 @@ export function SettingsDevicesView({
     setTimeout(() => setSavedFlag(false), 2500);
   };
 
-  const handleTestIngest = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await onIngestTestMetric({
-      appCpuPercent: Number(testCpu) || 40,
-      appMemoryMb: Number(testMem) || 420,
-      fps: Number(testFps) || 55,
-      logMessage: testLog,
-    });
-    setIngestResult(`Telemetry accepted into ${session.sessionId} (${res.maskedFieldsCount} sensitive tokens redacted before disk write).`);
-  };
-
   const curlExample = `curl -X POST http://localhost:3000/api/ingest \\
   -H "Content-Type: application/json" \\
-  -d '{"sessionId":"${session.sessionId}","metric":{"appCpuPercent":64.2,"appMemoryMb":512,"fps":45},"log":{"level":"WARN","module":"LookoutSDK","message":"hashuserid=${session.application.hashUserId} callback latency 92ms"}}'`;
+  -d '{"sessionId":"${session.sessionId}","log":{"level":"INFO","module":"App","message":"screen opened"}}'`;
 
   const copyCurl = () => {
     navigator.clipboard?.writeText(curlExample);
@@ -122,7 +104,7 @@ export function SettingsDevicesView({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Live Agent Telemetry Ingestion Endpoint (POST /api/ingest)</h2>
-            <p className="text-xs text-slate-500">Push real telemetry from Android/iOS agents or test automatic PII/Token masking before local persistence</p>
+            <p className="text-xs text-slate-500">The app posts its own logs, HTTP calls, and measured metrics. A field the post omits stays empty.</p>
           </div>
           <button
             type="button"
@@ -138,36 +120,6 @@ export function SettingsDevicesView({
           {curlExample}
         </pre>
 
-        <form onSubmit={handleTestIngest} className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-end">
-          <div className="sm:col-span-2">
-            <label htmlFor="ingest-cpu" className="block text-xs font-medium text-slate-700 mb-1">App CPU (%)</label>
-            <input id="ingest-cpu" type="number" value={testCpu} onChange={(e) => setTestCpu(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono" />
-          </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="ingest-mem" className="block text-xs font-medium text-slate-700 mb-1">Memory (MB)</label>
-            <input id="ingest-mem" type="number" value={testMem} onChange={(e) => setTestMem(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono" />
-          </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="ingest-fps" className="block text-xs font-medium text-slate-700 mb-1">FPS</label>
-            <input id="ingest-fps" type="number" value={testFps} onChange={(e) => setTestFps(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono" />
-          </div>
-          <div className="sm:col-span-4">
-            <label htmlFor="ingest-log" className="block text-xs font-medium text-slate-700 mb-1">Log Payload (tests PII masking)</label>
-            <input id="ingest-log" type="text" value={testLog} onChange={(e) => setTestLog(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono" />
-          </div>
-          <div className="sm:col-span-2">
-            <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap">
-              <Send className="h-3.5 w-3.5" />
-              Push Sample
-            </button>
-          </div>
-        </form>
-
-        {ingestResult && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 font-medium">
-            {ingestResult}
-          </div>
-        )}
       </div>
 
       {/* Configurable Alert Thresholds, Push Config & Privacy */}

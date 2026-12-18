@@ -315,7 +315,7 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.cpuFreqMhz, Math.round((1_800_000 + index * 80_000 + 1_200_000 + index * 40_000) / 2 / 1000));
     assert.ok(parsed.components.some((row) => row.group === 'thermal' && row.name === 'cpu-0'));
     assert.ok(parsed.components.some((row) => row.group === 'sensor' && row.name.includes('Accelerometer')));
-    assert.ok(parsed.point.energyScore != null && parsed.point.energyScore > 0);
+    assert.equal(parsed.point.energyScore, null);
     assert.ok(parsed.memoryByComponent.some((slice) => slice.component === 'Java Heap' && slice.allocatedMb > 0));
     assert.ok(parsed.threadSamples.some((thread) => thread.name === 'RenderThread' && thread.cpuPercent > 0));
   }
@@ -332,6 +332,22 @@ test('a sample without frame stats keeps cpu and memory and leaves fps empty', (
   assert.ok(parsed.point.appCpuPercent != null);
   assert.ok(parsed.point.appMemoryMb != null);
   assert.ok(parsed.warnings.some((warning) => warning.toLowerCase().includes('gfxinfo')));
+});
+
+test('missing thermal status and heap columns stay empty', () => {
+  const raw = buildReplaySample(0);
+  raw.thermal = 'Temperature{mValue=41.0, mType=CPU, mName=cpu-0}';
+  raw.meminfo = raw.meminfo
+    .split('\n')
+    .filter((line) => !/Dalvik Heap|Java Heap/.test(line) || /PSS/.test(line))
+    .join('\n');
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.thermalState, null);
+  assert.equal(parsed.point.energyScore, null);
+  assert.equal(parsed.point.heapUsedMb, null);
+  assert.equal(parsed.point.heapAllocatedMb, null);
 });
 
 test('getprop and ios dumps keep only values the tool actually read', () => {

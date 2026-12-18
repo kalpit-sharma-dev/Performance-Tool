@@ -163,10 +163,10 @@ export function buildDashboard(id: DashboardId, session: SessionData): Dashboard
       },
       { title: 'Battery voltage', unit: 'mV', series: [series(metrics, 'Voltage', '#166534', (point) => point.batteryVoltageMv)] },
       {
-        title: 'Energy',
-        unit: 'pts',
-        note: 'Android estimates this from CPU, radio bytes, and temperature. iPhone stores powerScore when sysmon includes it.',
-        series: [series(metrics, 'Energy', '#16A34A', (point) => point.energyScore)],
+        title: 'Device power',
+        unit: 'mW',
+        note: 'Battery current times voltage. Negative means the battery is discharging. This is the whole device.',
+        series: [series(metrics, 'Power', '#047857', (point) => point.devicePowerMw)],
       },
       {
         title: 'Thermal zones',

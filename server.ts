@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_SETTINGS, SEED_SESSIONS } from './src/lib/seedSessions';
+import { DEFAULT_SETTINGS } from './src/lib/seedSessions';
 import { indexSession } from './src/lib/sessionIndex';
 import {
   computePercentiles,
@@ -33,7 +33,6 @@ import {
   startAndroidProfile,
   startIosProfile,
   setCaptureMode,
-  startReplayProfile,
   stopProfile,
   withCollectorLock,
 } from './src/lib/collectors/profileLoop';
@@ -52,21 +51,6 @@ function ensureStorageReady(): void {
   if (!fs.existsSync(SETTINGS_PATH)) {
     fs.writeFileSync(SETTINGS_PATH, JSON.stringify(DEFAULT_SETTINGS, null, 2), 'utf-8');
   }
-}
-
-function backfillSessionFromSeed(parsed: SessionData): SessionData {
-  const seedMatch = SEED_SESSIONS.find((s) => s.sessionId === parsed.sessionId);
-  if (seedMatch) {
-    parsed.collectionSource ??= seedMatch.collectionSource;
-    parsed.authorizedConsent ??= seedMatch.authorizedConsent;
-    parsed.selectedCategories ??= seedMatch.selectedCategories;
-    parsed.device.batteryHealthPct ??= seedMatch.device.batteryHealthPct;
-    parsed.device.batteryCapacityMah ??= seedMatch.device.batteryCapacityMah;
-    parsed.device.uptimeSeconds ??= seedMatch.device.uptimeSeconds;
-    parsed.application.crashFreeSessionsPct ??= seedMatch.application.crashFreeSessionsPct;
-    parsed.application.crashFreeUsersPct ??= seedMatch.application.crashFreeUsersPct;
-  }
-  return parsed;
 }
 
 function writeSessionToDisk(session: SessionData): void {
@@ -239,7 +223,7 @@ function readAllSessionsFromDisk(): SessionData[] {
     const file = path.join(SESSIONS_DIR, d, 'session.json');
     if (fs.existsSync(file)) {
       try {
-        const parsed = backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
         sessions.push(parsed);
       } catch {
         // Ignore malformed file
@@ -254,7 +238,7 @@ function readSessionFile(sessionId: string): SessionData | null {
   const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const file = path.join(SESSIONS_DIR, safeId, 'session.json');
   if (!fs.existsSync(file)) return null;
-  return backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
+  return JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
 }
 
 function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
@@ -319,7 +303,7 @@ async function startServer(): Promise<void> {
   app.get('/api/sessions', async (_req, res) => {
     const scanned = await scanHostDevices();
     res.json({
-      sessions: readAllSessionsFromDisk().filter((session) => session.collectionSource !== 'recorded-example'),
+      sessions: readAllSessionsFromDisk().filter((session) => session.collectionSource === 'adb' || session.collectionSource === 'ios' || session.collectionSource === 'sdk-ingest'),
       devices: scanned.devices,
       deviceNotes: scanned.notes,
       tools: scanned.tools,
@@ -356,15 +340,6 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/profile/replay', async (req, res) => {
-    try {
-      const session = await startReplayProfile(req.body ?? {});
-      res.json(session);
-    } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : 'Replay failed' });
-    }
-  });
-
   app.post('/api/profile/start', async (req, res) => {
     try {
       const body = (req.body ?? {}) as { platform?: string };
@@ -385,7 +360,13 @@ async function startServer(): Promise<void> {
 
   app.post('/api/profile/resume', async (req, res) => {
     try {
-      res.json(await resumeProfile(String(req.body?.sessionId ?? '')));
+      const sessionId = String(req.body?.sessionId ?? '');
+      const existing = readSessionFile(sessionId);
+      if (existing?.collectionSource === 'capture-replay' || existing?.collectionSource === 'recorded-example') {
+        res.status(400).json({ error: 'Connect a phone and start a device profile. Sample captures are not resumed.' });
+        return;
+      }
+      res.json(await resumeProfile(sessionId));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Resume failed' });
     }
@@ -540,7 +521,7 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Session not found' });
       return;
     }
-    res.json(backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData));
+    res.json(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
   });
 
   app.post('/api/sessions', async (req, res) => {
@@ -676,9 +657,9 @@ async function startServer(): Promise<void> {
 
     const settings = readSettingsFromDisk();
 
-    const carry = (sent: number | null | undefined, previous: number | null | undefined): number | null => {
-      if (sent !== undefined && sent !== null && Number.isFinite(Number(sent))) return Number(sent);
-      return previous ?? null;
+    const sentNumber = (value: number | null | undefined): number | null => {
+      if (value !== undefined && value !== null && Number.isFinite(Number(value))) return Number(value);
+      return null;
     };
 
     const outcome = await withCollectorLock(payload.sessionId, async () => {
@@ -688,45 +669,45 @@ async function startServer(): Promise<void> {
       }
 
       if (payload.metric) {
+        if (target.collectionSource === 'adb' || target.collectionSource === 'ios' || target.collectionSource === 'capture-replay' || target.collectionSource === 'recorded-example') {
+          return { ok: false as const, code: 400, error: 'Device sessions store only samples read from the phone.' };
+        }
         const last = target.metrics[target.metrics.length - 1];
         const metric = payload.metric;
-        if (!last && (metric.appCpuPercent == null || metric.appMemoryMb == null || metric.fps == null)) {
-          return { ok: false as const, code: 400, error: 'First ingest sample must include appCpuPercent, appMemoryMb, and fps. Missing fields are not invented.' };
-        }
         const nextOffset = (last?.offsetMs ?? 0) + target.samplingIntervalMs;
         const point: MetricPoint = {
           timestamp: new Date().toISOString(),
           offsetMs: metric.offsetMs ?? nextOffset,
-          appCpuPercent: carry(metric.appCpuPercent, last?.appCpuPercent),
-          deviceCpuPercent: metric.deviceCpuPercent !== undefined ? metric.deviceCpuPercent : last?.deviceCpuPercent ?? null,
-          threads: metric.threads !== undefined ? Number(metric.threads) : last?.threads ?? null,
-          appMemoryMb: carry(metric.appMemoryMb, last?.appMemoryMb),
-          deviceMemoryMb: metric.deviceMemoryMb !== undefined ? metric.deviceMemoryMb : last?.deviceMemoryMb ?? null,
-          dalvikMemoryMb: metric.dalvikMemoryMb !== undefined ? metric.dalvikMemoryMb : last?.dalvikMemoryMb ?? null,
-          nativeMemoryMb: metric.nativeMemoryMb !== undefined ? metric.nativeMemoryMb : last?.nativeMemoryMb ?? null,
-          heapUsedMb: carry(metric.heapUsedMb, last?.heapUsedMb),
-          heapAllocatedMb: carry(metric.heapAllocatedMb, last?.heapAllocatedMb),
-          gcCount: carry(metric.gcCount, last?.gcCount),
-          gcPauseMs: carry(metric.gcPauseMs, last?.gcPauseMs),
-          fps: carry(metric.fps, last?.fps),
-          renderJanks: carry(metric.renderJanks, last?.renderJanks),
-          layoutMeasureMs: carry(metric.layoutMeasureMs, last?.layoutMeasureMs),
-          drawTimeMs: carry(metric.drawTimeMs, last?.drawTimeMs),
-          inputEventsMs: carry(metric.inputEventsMs, last?.inputEventsMs),
-          animationsMs: carry(metric.animationsMs, last?.animationsMs),
-          networkUploadKb: metric.networkUploadKb !== undefined ? Number(metric.networkUploadKb) : last?.networkUploadKb ?? null,
-          networkDownloadKb: metric.networkDownloadKb !== undefined ? Number(metric.networkDownloadKb) : last?.networkDownloadKb ?? null,
-          energyScore: carry(metric.energyScore, last?.energyScore),
-          batteryPercent: carry(metric.batteryPercent, last?.batteryPercent),
-          batteryTempC: carry(metric.batteryTempC, last?.batteryTempC),
-          thermalState: metric.thermalState ?? last?.thermalState ?? null,
-          chargingState: metric.chargingState ?? last?.chargingState ?? null,
-          networkType: metric.networkType ?? last?.networkType ?? null,
-          networkSpeedMbps: metric.networkSpeedMbps !== undefined ? Number(metric.networkSpeedMbps) : last?.networkSpeedMbps ?? null,
-          activeScreen: metric.activeScreen ?? last?.activeScreen ?? 'Unknown',
+          appCpuPercent: sentNumber(metric.appCpuPercent),
+          deviceCpuPercent: sentNumber(metric.deviceCpuPercent),
+          threads: sentNumber(metric.threads),
+          appMemoryMb: sentNumber(metric.appMemoryMb),
+          deviceMemoryMb: sentNumber(metric.deviceMemoryMb),
+          dalvikMemoryMb: sentNumber(metric.dalvikMemoryMb),
+          nativeMemoryMb: sentNumber(metric.nativeMemoryMb),
+          heapUsedMb: sentNumber(metric.heapUsedMb),
+          heapAllocatedMb: sentNumber(metric.heapAllocatedMb),
+          gcCount: sentNumber(metric.gcCount),
+          gcPauseMs: sentNumber(metric.gcPauseMs),
+          fps: sentNumber(metric.fps),
+          renderJanks: sentNumber(metric.renderJanks),
+          layoutMeasureMs: sentNumber(metric.layoutMeasureMs),
+          drawTimeMs: sentNumber(metric.drawTimeMs),
+          inputEventsMs: sentNumber(metric.inputEventsMs),
+          animationsMs: sentNumber(metric.animationsMs),
+          networkUploadKb: sentNumber(metric.networkUploadKb),
+          networkDownloadKb: sentNumber(metric.networkDownloadKb),
+          energyScore: sentNumber(metric.energyScore),
+          batteryPercent: sentNumber(metric.batteryPercent),
+          batteryTempC: sentNumber(metric.batteryTempC),
+          thermalState: metric.thermalState ?? null,
+          chargingState: metric.chargingState ?? null,
+          networkType: metric.networkType ?? null,
+          networkSpeedMbps: sentNumber(metric.networkSpeedMbps),
+          activeScreen: metric.activeScreen ?? '',
         };
         target.metrics.push(point);
-        target.collectionSource = target.collectionSource === 'recorded-example' ? 'sdk-ingest' : target.collectionSource ?? 'sdk-ingest';
+        target.collectionSource = target.collectionSource ?? 'sdk-ingest';
         const baseline = target.metrics[0]?.appMemoryMb ?? point.appMemoryMb ?? 0;
         const freshAlerts = evaluatePointAlerts(point, baseline, settings.thresholds).filter(
           (alert) => !target.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)

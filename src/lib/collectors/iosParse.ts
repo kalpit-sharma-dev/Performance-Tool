@@ -25,7 +25,7 @@ const IOS_CAPABILITIES: DeviceCapabilityMatrix = {
   perCoreCpu: 'unavailable',
   dalvikHeap: 'unavailable',
   nativeHeap: 'unavailable',
-  batteryDrainApp: 'estimated',
+  batteryDrainApp: 'unavailable',
   thermalState: 'restricted',
   frameJank: 'unavailable',
   anrDiagnostics: 'restricted',

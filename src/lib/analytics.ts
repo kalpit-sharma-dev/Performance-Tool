@@ -448,8 +448,8 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
   const baseApiP95 = computePercentiles(baseline.apis.map((a) => a.durationMs)).p95;
   const currApiP95 = computePercentiles(current.apis.map((a) => a.durationMs)).p95;
 
-  const baseEnergy = mean(baseline.metrics.map((m) => m.energyScore));
-  const currEnergy = mean(current.metrics.map((m) => m.energyScore));
+  const baseEnergy = mean(baseline.metrics.map((m) => m.devicePowerMw ?? null));
+  const currEnergy = mean(current.metrics.map((m) => m.devicePowerMw ?? null));
 
   const buildRow = (
     label: string,
@@ -482,7 +482,7 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
       ...(baseFps != null && currFps != null ? [buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true)] : []),
       ...(baseJank != null && currJank != null ? [buildRow('Total Render Janks', 'frames', baseJank, currJank, false)] : []),
       buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false),
-      ...(baseEnergy != null && currEnergy != null ? [buildRow('Energy Impact Score', 'pts', baseEnergy, currEnergy, false)] : []),
+      ...(baseEnergy != null && currEnergy != null ? [buildRow('Avg Device Power', 'mW', baseEnergy, currEnergy, false)] : []),
       buildRow('Recorded Crashes / ANRs', 'count', baseline.crashes.length, current.crashes.length, false),
     ],
   };
