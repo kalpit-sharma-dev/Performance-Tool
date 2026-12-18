@@ -10,10 +10,15 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
   const metrics = session.metrics;
   const first = metrics[0];
   const latest = metrics[metrics.length - 1];
-  const avgEnergy = metrics.length ? metrics.reduce((s, m) => s + m.energyScore, 0) / metrics.length : 0;
-  const peakEnergy = metrics.length ? Math.max(...metrics.map((m) => m.energyScore)) : 0;
-  const maxTemp = metrics.length ? Math.max(...metrics.map((m) => m.batteryTempC)) : 0;
-  const drainPct = first && latest ? Math.max(0, first.batteryPercent - latest.batteryPercent) : 0;
+  const energyValues = metrics.map((m) => m.energyScore).filter((value): value is number => value != null);
+  const tempValues = metrics.map((m) => m.batteryTempC).filter((value): value is number => value != null);
+  const avgEnergy = energyValues.length ? energyValues.reduce((sum, value) => sum + value, 0) / energyValues.length : null;
+  const peakEnergy = energyValues.length ? Math.max(...energyValues) : null;
+  const maxTemp = tempValues.length ? Math.max(...tempValues) : null;
+  const drainPct =
+    first?.batteryPercent != null && latest?.batteryPercent != null
+      ? Math.max(0, first.batteryPercent - latest.batteryPercent)
+      : null;
 
   const uploadSamples = metrics.map((m) => m.networkUploadKb).filter((value): value is number => typeof value === 'number');
   const downloadSamples = metrics.map((m) => m.networkDownloadKb).filter((value): value is number => typeof value === 'number');
@@ -46,13 +51,13 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             <BatteryCharging className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {latest ? `${latest.batteryPercent.toFixed(1)}%` : 'N/A'}
+            {latest?.batteryPercent == null ? 'N/A' : `${latest.batteryPercent.toFixed(1)}%`}
             <span className="ml-2 text-xs font-normal text-slate-500">
               Health {session.device.batteryHealthPct ?? '—'}%
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Drain -{drainPct.toFixed(2)}% · {session.device.batteryCapacityMah ?? '—'} mAh · {latest?.chargingState ?? 'discharging'}
+            Drain {drainPct == null ? 'N/A' : `-${drainPct.toFixed(2)}%`} · {session.device.batteryCapacityMah ?? '—'} mAh · {latest?.chargingState ?? 'UNAVAIL'}
           </p>
         </div>
 
@@ -62,10 +67,10 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             <BatteryCharging className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {avgEnergy.toFixed(0)} pts <span className="text-xs font-normal text-slate-500">avg</span>
+            {avgEnergy == null ? 'N/A' : `${avgEnergy.toFixed(0)} pts`} <span className="text-xs font-normal text-slate-500">avg</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Peak {peakEnergy.toFixed(0)} pts · Attribution: {session.device.capabilities.batteryDrainApp}
+            Peak {peakEnergy == null ? 'N/A' : `${peakEnergy.toFixed(0)} pts`} · Attribution: {session.device.capabilities.batteryDrainApp}
           </p>
         </div>
 
@@ -75,10 +80,10 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             <Thermometer className="h-4 w-4 text-orange-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {maxTemp.toFixed(1)} °C <span className="text-xs font-normal text-slate-500">peak</span>
+            {maxTemp == null ? 'N/A' : `${maxTemp.toFixed(1)} °C`} <span className="text-xs font-normal text-slate-500">peak</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Thermal: {latest?.thermalState ?? 'nominal'} · Uptime {formatUptime(session.device.uptimeSeconds)}
+            Thermal: {latest?.thermalState ?? 'UNAVAIL'} · Uptime {formatUptime(session.device.uptimeSeconds)}
           </p>
         </div>
 

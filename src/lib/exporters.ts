@@ -241,7 +241,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
           .filter((_, idx) => idx % 5 === 0 || idx === session.metrics.length - 1)
           .map((m, _i, arr) => {
             const pct = session.metrics.length > 1 ? Math.round((m.offsetMs / Math.max(1, session.metrics[session.metrics.length - 1].offsetMs)) * 100) : 0;
-            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent.toFixed(1)}%</td><td class="mono">${m.appMemoryMb.toFixed(1)} MB</td><td class="mono">${m.fps.toFixed(1)}</td><td class="mono">${m.energyScore.toFixed(0)}</td></tr>`;
+            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent.toFixed(1)}%</td><td class="mono">${m.appMemoryMb.toFixed(1)} MB</td><td class="mono">${m.fps.toFixed(1)}</td><td class="mono">${m.energyScore == null ? 'N/A' : m.energyScore.toFixed(0)}</td></tr>`;
           })
           .join('')}
       </tbody>

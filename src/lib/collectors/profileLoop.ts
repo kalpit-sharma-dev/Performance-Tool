@@ -793,6 +793,7 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
   if (!existing.collector) {
     throw new Error('This session is a recorded example. Connect a device or replay the sample capture to collect CPU, memory, FPS, and render timings.');
   }
+  await pauseOtherJobs(sessionId);
   let job = jobs.get(sessionId);
   if (!job) {
     job = {

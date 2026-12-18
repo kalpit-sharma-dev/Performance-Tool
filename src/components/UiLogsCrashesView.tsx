@@ -216,13 +216,13 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
               <div className="text-slate-500">Crash-Free Sessions</div>
               <div className="mt-0.5 text-sm font-bold text-slate-900">
-                {(session.application.crashFreeSessionsPct ?? (session.crashes.length === 0 ? 100 : 98.4)).toFixed(1)}%
+                {session.application.crashFreeSessionsPct == null ? 'N/A' : `${session.application.crashFreeSessionsPct.toFixed(1)}%`}
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
               <div className="text-slate-500">Crash-Free Users</div>
               <div className="mt-0.5 text-sm font-bold text-slate-900">
-                {(session.application.crashFreeUsersPct ?? (session.crashes.length === 0 ? 100 : 99.1)).toFixed(1)}%
+                {session.application.crashFreeUsersPct == null ? 'N/A' : `${session.application.crashFreeUsersPct.toFixed(1)}%`}
               </div>
             </div>
           </div>

@@ -343,6 +343,14 @@ test('computeAppPerformanceScore produces lower score for degraded sessions and 
   const empty = computeAppPerformanceScore({ metrics: [], apis: [], crashes: [] } as unknown as SessionData);
   assert.equal(empty.score, null);
   assert.equal(empty.grade, 'N/A');
+
+  const noApis = computeAppPerformanceScore({
+    metrics: [makePoint({ appCpuPercent: 18, appMemoryMb: 310, fps: 59 })],
+    apis: [],
+    crashes: [],
+  } as unknown as SessionData);
+  assert.equal(noApis.breakdown.networkScore, null);
+  assert.ok(noApis.score != null && noApis.score >= 85);
 });
 
 test('correlateIncidentTimeline stays quiet when samples stay inside normal bounds', () => {

@@ -520,7 +520,9 @@ export function LiveProfilerView({
                 {isStreaming && (
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    Streaming ({session.samplingIntervalMs}ms)
+                    {session.collectionSource === 'ios'
+                      ? 'Battery watch (CPU, memory, and FPS are not collected on iPhone)'
+                      : `Streaming (${session.samplingIntervalMs}ms)`}
                   </span>
                 )}
                 <span>Samples: {visiblePoints.length}</span>
@@ -728,7 +730,7 @@ export function LiveProfilerView({
                         {hoverIdx !== null ? 'Cursor Sample' : 'Latest Sample'} · {formatOffsetTime(activePoint.offsetMs)}
                       </span>
                       <span className="font-mono text-slate-600 tabular-nums">
-                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType} ({activePoint.networkSpeedMbps == null ? 'UNAVAIL' : `${activePoint.networkSpeedMbps} Mbps`}) · Thermal: {activePoint.thermalState} ({activePoint.batteryTempC}°C)
+                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType ?? 'UNAVAIL'} ({activePoint.networkSpeedMbps == null ? 'UNAVAIL' : `${activePoint.networkSpeedMbps} Mbps`}) · Thermal: {activePoint.thermalState ?? 'UNAVAIL'} ({activePoint.batteryTempC == null ? 'UNAVAIL' : `${activePoint.batteryTempC}°C`})
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 text-xs font-mono tabular-nums">

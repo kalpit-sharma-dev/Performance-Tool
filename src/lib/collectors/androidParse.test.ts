@@ -10,7 +10,7 @@ import {
   perCorePercent,
 } from './androidParse';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
-import { attachProfileStore, startReplayProfile, stopProfile } from './profileLoop';
+import { attachProfileStore, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
 import { buildReplaySample, expectedReplayPoint } from './replayCapture';
 
 test('adb device list keeps unauthorized devices out of the connected set', () => {
@@ -82,7 +82,7 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.networkDownloadKb, expected.networkDownloadKb);
     assert.equal(parsed.point.networkSpeedMbps, expected.networkSpeedMbps);
     assert.equal(parsed.point.networkType, 'Wi-Fi');
-    assert.ok(parsed.point.energyScore > 0);
+    assert.ok(parsed.point.energyScore != null && parsed.point.energyScore > 0);
     assert.ok(parsed.memoryByComponent.some((slice) => slice.component === 'Java Heap' && slice.allocatedMb > 0));
     assert.ok(parsed.threadSamples.some((thread) => thread.name === 'RenderThread' && thread.cpuPercent > 0));
   }
@@ -139,5 +139,30 @@ test('replay profile session stores the parsed first sample', async () => {
     assert.equal(session.application.coldStartMs, 0);
   } finally {
     await stopProfile(session.sessionId);
+  }
+});
+
+test('resuming one collector pauses the other running collector', async () => {
+  const sessions = new Map<string, import('../types').SessionData>();
+  attachProfileStore({
+    readSession(id) {
+      return sessions.get(id) ?? null;
+    },
+    writeSession(session) {
+      sessions.set(session.sessionId, session);
+    },
+    readSettings: () => DEFAULT_SETTINGS,
+  });
+  const first = await startReplayProfile({ name: 'First replay', samplingMode: 'low' });
+  const second = await startReplayProfile({ name: 'Second replay', samplingMode: 'low' });
+  try {
+    assert.equal(sessions.get(first.sessionId)?.status, 'paused');
+    assert.equal(sessions.get(second.sessionId)?.status, 'running');
+    const resumed = await resumeProfile(first.sessionId);
+    assert.equal(resumed.status, 'running');
+    assert.equal(sessions.get(second.sessionId)?.status, 'paused');
+  } finally {
+    await stopProfile(first.sessionId);
+    await stopProfile(second.sessionId);
   }
 });

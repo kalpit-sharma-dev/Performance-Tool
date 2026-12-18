@@ -7,6 +7,7 @@ import {
   computePercentiles,
   correlateIncidentTimeline,
   detectMemoryLeak,
+  evaluatePointAlerts,
   evaluateSdkBudgets,
   filterSessionsByRetention,
   sanitizeTelemetryText,
@@ -62,30 +63,11 @@ function backfillSessionFromSeed(parsed: SessionData): SessionData {
     parsed.collectionSource ??= seedMatch.collectionSource;
     parsed.authorizedConsent ??= seedMatch.authorizedConsent;
     parsed.selectedCategories ??= seedMatch.selectedCategories;
-    parsed.storageSummary ??= seedMatch.storageSummary;
-    parsed.dbQueries ??= seedMatch.dbQueries;
-    parsed.hardwareInteractions ??= seedMatch.hardwareInteractions;
-    parsed.userJourneys ??= seedMatch.userJourneys;
-    parsed.distributedTraces ??= seedMatch.distributedTraces;
-    parsed.perfettoTrace ??= seedMatch.perfettoTrace;
-    parsed.threadSamples ??= seedMatch.threadSamples;
-    parsed.flameFrames ??= seedMatch.flameFrames;
-    parsed.memoryByComponent ??= seedMatch.memoryByComponent;
-    parsed.lifecycleEvents ??= seedMatch.lifecycleEvents;
-    parsed.systemEvents ??= seedMatch.systemEvents;
     parsed.device.batteryHealthPct ??= seedMatch.device.batteryHealthPct;
     parsed.device.batteryCapacityMah ??= seedMatch.device.batteryCapacityMah;
     parsed.device.uptimeSeconds ??= seedMatch.device.uptimeSeconds;
     parsed.application.crashFreeSessionsPct ??= seedMatch.application.crashFreeSessionsPct;
     parsed.application.crashFreeUsersPct ??= seedMatch.application.crashFreeUsersPct;
-    if (Array.isArray(parsed.crashes) && Array.isArray(seedMatch.crashes)) {
-      parsed.crashes = parsed.crashes.map((c, idx) => ({
-        ...seedMatch.crashes[idx],
-        ...c,
-        symbolicated: c.symbolicated ?? seedMatch.crashes[idx]?.symbolicated,
-        symbolFile: c.symbolFile ?? seedMatch.crashes[idx]?.symbolFile,
-      }));
-    }
   }
   return parsed;
 }
@@ -446,25 +428,34 @@ async function startServer(): Promise<void> {
 
   app.post('/api/sessions', async (req, res) => {
     const body = req.body as SessionData;
-    if (!body || typeof body.sessionId !== 'string' || !body.application) {
+    if (!body || typeof body.sessionId !== 'string' || !body.application || !body.device) {
       res.status(400).json({ error: 'Invalid session payload' });
       return;
     }
-    await withCollectorLock(body.sessionId, async () => {
-      if (isProfiling(body.sessionId)) {
-        const disk = readSessionFile(body.sessionId);
-        if (disk) {
-          if (body.metrics.length < disk.metrics.length) body.metrics = disk.metrics;
-          body.logs = mergeById(disk.logs, body.logs);
-          body.marks = mergeById(disk.marks, body.marks);
-          if (body.alerts.length < disk.alerts.length) body.alerts = disk.alerts;
-          body.status = disk.status;
-          body.endTime = disk.endTime;
-          body.collector = disk.collector ?? body.collector;
+    if (!Array.isArray(body.metrics)) body.metrics = [];
+    if (!Array.isArray(body.alerts)) body.alerts = [];
+    if (!Array.isArray(body.logs)) body.logs = [];
+    if (!Array.isArray(body.marks)) body.marks = [];
+    try {
+      await withCollectorLock(body.sessionId, async () => {
+        if (isProfiling(body.sessionId)) {
+          const disk = readSessionFile(body.sessionId);
+          if (disk) {
+            if (body.metrics.length < disk.metrics.length) body.metrics = disk.metrics;
+            body.logs = mergeById(disk.logs, body.logs);
+            body.marks = mergeById(disk.marks, body.marks);
+            if (body.alerts.length < disk.alerts.length) body.alerts = disk.alerts;
+            body.status = disk.status;
+            body.endTime = disk.endTime;
+            body.collector = disk.collector ?? body.collector;
+          }
         }
-      }
-      writeSessionToDisk(body);
-    });
+        writeSessionToDisk(body);
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not save session' });
+      return;
+    }
     res.json({ saved: true, sessionId: body.sessionId });
   });
 
@@ -488,7 +479,7 @@ async function startServer(): Promise<void> {
     res.json({ deleted: true, sessionId: safeId });
   });
 
-  app.post('/api/retention/purge', (req, res) => {
+  app.post('/api/retention/purge', async (req, res) => {
     const settings = readSettingsFromDisk();
     const requestedDays = Number(req.body?.retentionDays);
     if (Number.isFinite(requestedDays) && requestedDays >= 1) {
@@ -497,6 +488,7 @@ async function startServer(): Promise<void> {
     const all = readAllSessionsFromDisk();
     const { kept, purgedIds } = filterSessionsByRetention(all, settings.retentionDays);
     for (const id of purgedIds) {
+      await stopProfile(id);
       const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_');
       const dir = path.join(SESSIONS_DIR, safeId);
       if (fs.existsSync(dir)) {
@@ -533,95 +525,120 @@ async function startServer(): Promise<void> {
   });
 
   // Live SDK / Device Telemetry Ingestion Endpoint
-  app.post('/api/ingest', (req, res) => {
+  app.post('/api/ingest', async (req, res) => {
     const payload = req.body as {
       sessionId?: string;
       metric?: Partial<MetricPoint>;
       log?: Partial<LogEntry>;
     };
 
-    const sessions = readAllSessionsFromDisk();
-    const targetId = payload.sessionId || sessions[0]?.sessionId;
-    const target = sessions.find((s) => s.sessionId === targetId);
-    if (!target) {
-      res.status(404).json({ error: 'Target session not found' });
+    if (!payload.sessionId || typeof payload.sessionId !== 'string') {
+      res.status(400).json({ error: 'sessionId is required' });
       return;
     }
 
     const settings = readSettingsFromDisk();
-    let totalMasked = 0;
 
-    if (payload.metric) {
-      const last = target.metrics[target.metrics.length - 1];
-      const metric = payload.metric;
-      if (!last && (metric.appCpuPercent == null || metric.appMemoryMb == null || metric.fps == null)) {
-        res.status(400).json({ error: 'First ingest sample must include appCpuPercent, appMemoryMb, and fps. Missing fields are not invented.' });
-        return;
+    const carry = (sent: number | null | undefined, previous: number | null | undefined): number | null => {
+      if (sent !== undefined && sent !== null && Number.isFinite(Number(sent))) return Number(sent);
+      return previous ?? null;
+    };
+
+    const outcome = await withCollectorLock(payload.sessionId, async () => {
+      const target = readSessionFile(payload.sessionId as string);
+      if (!target) {
+        return { ok: false as const, code: 404, error: 'Target session not found' };
       }
-      const nextOffset = (last?.offsetMs ?? 0) + target.samplingIntervalMs;
-      const point: MetricPoint = {
-        timestamp: new Date().toISOString(),
-        offsetMs: metric.offsetMs ?? nextOffset,
-        appCpuPercent: Number(metric.appCpuPercent ?? last?.appCpuPercent),
-        deviceCpuPercent: metric.deviceCpuPercent !== undefined ? metric.deviceCpuPercent : last?.deviceCpuPercent ?? null,
-        threads: metric.threads !== undefined ? Number(metric.threads) : last?.threads ?? null,
-        appMemoryMb: Number(metric.appMemoryMb ?? last?.appMemoryMb),
-        deviceMemoryMb: metric.deviceMemoryMb !== undefined ? metric.deviceMemoryMb : last?.deviceMemoryMb ?? null,
-        dalvikMemoryMb: metric.dalvikMemoryMb !== undefined ? metric.dalvikMemoryMb : last?.dalvikMemoryMb ?? null,
-        nativeMemoryMb: metric.nativeMemoryMb !== undefined ? metric.nativeMemoryMb : last?.nativeMemoryMb ?? null,
-        heapUsedMb: Number(metric.heapUsedMb ?? last?.heapUsedMb ?? metric.appMemoryMb ?? last?.appMemoryMb),
-        heapAllocatedMb: Number(metric.heapAllocatedMb ?? last?.heapAllocatedMb ?? metric.appMemoryMb ?? last?.appMemoryMb),
-        gcCount: Number(metric.gcCount ?? 0),
-        gcPauseMs: Number(metric.gcPauseMs ?? 0),
-        fps: Number(metric.fps ?? last?.fps),
-        renderJanks: Number(metric.renderJanks ?? last?.renderJanks ?? 0),
-        layoutMeasureMs: Number(metric.layoutMeasureMs ?? last?.layoutMeasureMs ?? 0),
-        drawTimeMs: Number(metric.drawTimeMs ?? last?.drawTimeMs ?? 0),
-        inputEventsMs: Number(metric.inputEventsMs ?? last?.inputEventsMs ?? 0),
-        animationsMs: Number(metric.animationsMs ?? last?.animationsMs ?? 0),
-        networkUploadKb: metric.networkUploadKb !== undefined ? Number(metric.networkUploadKb) : last?.networkUploadKb ?? null,
-        networkDownloadKb: metric.networkDownloadKb !== undefined ? Number(metric.networkDownloadKb) : last?.networkDownloadKb ?? null,
-        energyScore: Number(metric.energyScore ?? last?.energyScore ?? 0),
-        batteryPercent: Number(metric.batteryPercent ?? last?.batteryPercent ?? 0),
-        batteryTempC: Number(metric.batteryTempC ?? last?.batteryTempC ?? 0),
-        thermalState: metric.thermalState ?? last?.thermalState ?? 'nominal',
-        chargingState: metric.chargingState ?? last?.chargingState ?? 'discharging',
-        networkType: metric.networkType ?? last?.networkType ?? 'Offline',
-        networkSpeedMbps: metric.networkSpeedMbps !== undefined ? Number(metric.networkSpeedMbps) : last?.networkSpeedMbps ?? null,
-        activeScreen: metric.activeScreen ?? last?.activeScreen ?? 'Unknown',
-      };
-      target.metrics.push(point);
-      target.collectionSource = target.collectionSource ?? 'sdk-ingest';
-    }
 
-    if (payload.log && payload.log.message) {
-      const rawMsg = String(payload.log.message);
-      const { sanitized, maskedCount } = settings.maskSensitiveData
-        ? sanitizeTelemetryText(rawMsg)
-        : { sanitized: rawMsg, maskedCount: 0 };
-      totalMasked += maskedCount;
-      const last = target.metrics[target.metrics.length - 1];
-      target.logs.push({
-        id: `LOG_${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        offsetMs: last?.offsetMs ?? 0,
-        level: payload.log.level ?? 'INFO',
-        module: payload.log.module ?? 'RemoteAgent',
-        message: sanitized,
-        threadId: payload.log.threadId ?? 'agent-1',
-        traceId: payload.log.traceId ?? `tr_ing_${Date.now()}`,
+      if (payload.metric) {
+        const last = target.metrics[target.metrics.length - 1];
+        const metric = payload.metric;
+        if (!last && (metric.appCpuPercent == null || metric.appMemoryMb == null || metric.fps == null)) {
+          return { ok: false as const, code: 400, error: 'First ingest sample must include appCpuPercent, appMemoryMb, and fps. Missing fields are not invented.' };
+        }
+        const nextOffset = (last?.offsetMs ?? 0) + target.samplingIntervalMs;
+        const point: MetricPoint = {
+          timestamp: new Date().toISOString(),
+          offsetMs: metric.offsetMs ?? nextOffset,
+          appCpuPercent: Number(metric.appCpuPercent ?? last?.appCpuPercent),
+          deviceCpuPercent: metric.deviceCpuPercent !== undefined ? metric.deviceCpuPercent : last?.deviceCpuPercent ?? null,
+          threads: metric.threads !== undefined ? Number(metric.threads) : last?.threads ?? null,
+          appMemoryMb: Number(metric.appMemoryMb ?? last?.appMemoryMb),
+          deviceMemoryMb: metric.deviceMemoryMb !== undefined ? metric.deviceMemoryMb : last?.deviceMemoryMb ?? null,
+          dalvikMemoryMb: metric.dalvikMemoryMb !== undefined ? metric.dalvikMemoryMb : last?.dalvikMemoryMb ?? null,
+          nativeMemoryMb: metric.nativeMemoryMb !== undefined ? metric.nativeMemoryMb : last?.nativeMemoryMb ?? null,
+          heapUsedMb: carry(metric.heapUsedMb, last?.heapUsedMb),
+          heapAllocatedMb: carry(metric.heapAllocatedMb, last?.heapAllocatedMb),
+          gcCount: carry(metric.gcCount, last?.gcCount),
+          gcPauseMs: carry(metric.gcPauseMs, last?.gcPauseMs),
+          fps: Number(metric.fps ?? last?.fps),
+          renderJanks: Number(metric.renderJanks ?? last?.renderJanks ?? 0),
+          layoutMeasureMs: Number(metric.layoutMeasureMs ?? last?.layoutMeasureMs ?? 0),
+          drawTimeMs: Number(metric.drawTimeMs ?? last?.drawTimeMs ?? 0),
+          inputEventsMs: Number(metric.inputEventsMs ?? last?.inputEventsMs ?? 0),
+          animationsMs: Number(metric.animationsMs ?? last?.animationsMs ?? 0),
+          networkUploadKb: metric.networkUploadKb !== undefined ? Number(metric.networkUploadKb) : last?.networkUploadKb ?? null,
+          networkDownloadKb: metric.networkDownloadKb !== undefined ? Number(metric.networkDownloadKb) : last?.networkDownloadKb ?? null,
+          energyScore: carry(metric.energyScore, last?.energyScore),
+          batteryPercent: carry(metric.batteryPercent, last?.batteryPercent),
+          batteryTempC: carry(metric.batteryTempC, last?.batteryTempC),
+          thermalState: metric.thermalState ?? last?.thermalState ?? null,
+          chargingState: metric.chargingState ?? last?.chargingState ?? null,
+          networkType: metric.networkType ?? last?.networkType ?? null,
+          networkSpeedMbps: metric.networkSpeedMbps !== undefined ? Number(metric.networkSpeedMbps) : last?.networkSpeedMbps ?? null,
+          activeScreen: metric.activeScreen ?? last?.activeScreen ?? 'Unknown',
+        };
+        target.metrics.push(point);
+        target.collectionSource = target.collectionSource === 'recorded-example' ? 'sdk-ingest' : target.collectionSource ?? 'sdk-ingest';
+        const baseline = target.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
+        const freshAlerts = evaluatePointAlerts(point, baseline, settings.thresholds).filter(
+          (alert) => !target.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
+        );
+        target.alerts = [...freshAlerts, ...target.alerts].slice(0, 50);
+      }
+
+      let maskedFieldsCount = 0;
+      if (payload.log && payload.log.message) {
+        const rawMsg = String(payload.log.message);
+        const { sanitized, maskedCount } = settings.maskSensitiveData
+          ? sanitizeTelemetryText(rawMsg)
+          : { sanitized: rawMsg, maskedCount: 0 };
+        maskedFieldsCount += maskedCount;
+        const last = target.metrics[target.metrics.length - 1];
+        target.logs.push({
+          id: `LOG_${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          offsetMs: last?.offsetMs ?? 0,
+          level: payload.log.level ?? 'INFO',
+          module: payload.log.module ?? 'RemoteAgent',
+          message: sanitized,
+          threadId: payload.log.threadId ?? 'agent-1',
+          traceId: payload.log.traceId ?? `tr_ing_${Date.now()}`,
+          sessionId: target.sessionId,
+          masked: maskedCount > 0,
+        });
+      }
+
+      writeSessionToDisk(target);
+      return {
+        ok: true as const,
         sessionId: target.sessionId,
-        masked: maskedCount > 0,
-      });
-    }
+        metricsCount: target.metrics.length,
+        logsCount: target.logs.length,
+        maskedFieldsCount,
+      };
+    });
 
-    writeSessionToDisk(target);
+    if (!outcome.ok) {
+      res.status(outcome.code).json({ error: outcome.error });
+      return;
+    }
     res.json({
       accepted: true,
-      sessionId: target.sessionId,
-      maskedFieldsCount: totalMasked,
-      metricsCount: target.metrics.length,
-      logsCount: target.logs.length,
+      sessionId: outcome.sessionId,
+      maskedFieldsCount: outcome.maskedFieldsCount,
+      metricsCount: outcome.metricsCount,
+      logsCount: outcome.logsCount,
     });
   });
 

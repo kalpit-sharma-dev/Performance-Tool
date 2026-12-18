@@ -1,7 +1,29 @@
 import { useEffect, useState } from 'react';
 import { Camera, Cpu, HardDrive } from 'lucide-react';
 import { detectMemoryLeak, formatOffsetTime } from '../lib/analytics';
-import type { SessionData } from '../lib/types';
+import type { MetricPoint, SessionData } from '../lib/types';
+
+function heapSegments(
+  metrics: MetricPoint[],
+  pick: (point: MetricPoint) => number | null,
+  maxMem: number
+): string[][] {
+  const segments: string[][] = [];
+  let segment: string[] = [];
+  metrics.forEach((point, idx) => {
+    const value = pick(point);
+    if (value == null) {
+      if (segment.length > 0) segments.push(segment);
+      segment = [];
+      return;
+    }
+    const x = (idx / (metrics.length - 1)) * 540;
+    const y = 120 - (value / maxMem) * 110;
+    segment.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  });
+  if (segment.length > 0) segments.push(segment);
+  return segments.filter((points) => points.length >= 2);
+}
 
 interface CpuMemoryViewProps {
   session: SessionData;
@@ -68,8 +90,10 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
   const measuredCores = latest?.perCoreCpuPercent?.filter((value): value is number => typeof value === 'number') ?? [];
 
   const maxMem = Math.max(900, ...metrics.map((m) => m.appMemoryMb));
-  const totalGcCount = metrics.reduce((s, m) => s + m.gcCount, 0);
-  const totalGcPause = metrics.reduce((s, m) => s + m.gcPauseMs, 0);
+  const gcSamples = metrics.map((m) => m.gcCount).filter((value): value is number => value != null);
+  const pauseSamples = metrics.map((m) => m.gcPauseMs).filter((value): value is number => value != null);
+  const totalGcCount = gcSamples.reduce((sum, value) => sum + value, 0);
+  const totalGcPause = pauseSamples.reduce((sum, value) => sum + value, 0);
 
   const flameFrames = session.flameFrames ?? [];
   const [selectedFrameId, setSelectedFrameId] = useState<string>(flameFrames[0]?.id ?? '');
@@ -158,7 +182,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
             <div>
               <div className="text-slate-500">Thermal Status</div>
               <div className={`mt-0.5 text-base font-bold capitalize ${latest?.thermalState === 'serious' || latest?.thermalState === 'critical' ? 'text-red-600' : 'text-emerald-600'}`}>
-                {latest?.thermalState ?? 'nominal'} ({latest?.batteryTempC ?? 31}°C)
+                {latest?.thermalState ?? 'UNAVAIL'} ({latest?.batteryTempC == null ? 'UNAVAIL' : `${latest.batteryTempC}°C`})
               </div>
             </div>
           </div>
@@ -363,7 +387,9 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
             </div>
             <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-200">
               <div className="text-slate-500">GC Cycles / Pause</div>
-              <div className="mt-1 text-sm font-bold text-slate-900">{totalGcCount} / {totalGcPause.toFixed(0)}ms</div>
+              <div className="mt-1 text-sm font-bold text-slate-900">
+                {gcSamples.length === 0 && pauseSamples.length === 0 ? 'UNAVAIL' : `${gcSamples.length === 0 ? 'UNAVAIL' : totalGcCount} / ${pauseSamples.length === 0 ? 'UNAVAIL' : `${totalGcPause.toFixed(0)}ms`}`}
+              </div>
             </div>
           </div>
 
@@ -384,35 +410,15 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 <span className="font-mono">Amber: PSS · Brown: Dalvik · Slate: Native</span>
               </div>
               <svg viewBox="0 0 540 130" className="w-full h-32 rounded-lg border border-slate-200 bg-slate-50">
-                <polyline
-                  fill="none"
-                  stroke="#B45309"
-                  strokeWidth="2"
-                  points={metrics
-                    .map((m, idx) => `${((idx / (metrics.length - 1)) * 540).toFixed(1)},${(120 - (m.appMemoryMb / maxMem) * 110).toFixed(1)}`)
-                    .join(' ')}
-                />
-                {metrics.some((m) => m.dalvikMemoryMb !== null) && (
-                  <polyline
-                    fill="none"
-                    stroke="#78350F"
-                    strokeWidth="1.5"
-                    strokeDasharray="3 2"
-                    points={metrics
-                      .map((m, idx) => `${((idx / (metrics.length - 1)) * 540).toFixed(1)},${(120 - ((m.dalvikMemoryMb ?? 0) / maxMem) * 110).toFixed(1)}`)
-                      .join(' ')}
-                  />
-                )}
-                {metrics.some((m) => m.nativeMemoryMb !== null) && (
-                  <polyline
-                    fill="none"
-                    stroke="#475569"
-                    strokeWidth="1.5"
-                    points={metrics
-                      .map((m, idx) => `${((idx / (metrics.length - 1)) * 540).toFixed(1)},${(120 - ((m.nativeMemoryMb ?? 0) / maxMem) * 110).toFixed(1)}`)
-                      .join(' ')}
-                  />
-                )}
+                {heapSegments(metrics, (point) => point.appMemoryMb, maxMem).map((points, idx) => (
+                  <polyline key={`pss-${idx}`} fill="none" stroke="#B45309" strokeWidth="2" points={points.join(' ')} />
+                ))}
+                {heapSegments(metrics, (point) => point.dalvikMemoryMb, maxMem).map((points, idx) => (
+                  <polyline key={`dalvik-${idx}`} fill="none" stroke="#78350F" strokeWidth="1.5" strokeDasharray="3 2" points={points.join(' ')} />
+                ))}
+                {heapSegments(metrics, (point) => point.nativeMemoryMb, maxMem).map((points, idx) => (
+                  <polyline key={`native-${idx}`} fill="none" stroke="#475569" strokeWidth="1.5" points={points.join(' ')} />
+                ))}
               </svg>
             </div>
           )}

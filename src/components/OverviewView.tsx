@@ -151,14 +151,14 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">
-              {latest ? `${latest.batteryPercent.toFixed(0)}%` : 'N/A'}
+              {latest?.batteryPercent == null ? 'N/A' : `${latest.batteryPercent.toFixed(0)}%`}
             </span>
             <span className="text-xs font-mono tabular-nums text-slate-500">
-              Energy {latest ? latest.energyScore.toFixed(0) : 0} pts
+              Energy {latest?.energyScore == null ? 'N/A' : latest.energyScore.toFixed(0)} pts
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Temp {latest ? latest.batteryTempC.toFixed(1) : '—'} °C · Thermal {latest?.thermalState ?? 'nominal'} ({session.device.capabilities.batteryDrainApp})
+            Temp {latest?.batteryTempC == null ? '—' : latest.batteryTempC.toFixed(1)} °C · Thermal {latest?.thermalState ?? 'UNAVAIL'} ({session.device.capabilities.batteryDrainApp})
           </p>
         </div>
       </div>
@@ -194,7 +194,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           <span className="text-slate-600">CPU: <strong>{perfScore.breakdown.cpuScore}</strong></span>
           <span className="text-slate-600">Mem: <strong>{perfScore.breakdown.memoryScore}</strong></span>
           <span className="text-slate-600">Render: <strong>{perfScore.breakdown.renderScore}</strong></span>
-          <span className="text-slate-600">Net: <strong>{perfScore.breakdown.networkScore}</strong></span>
+          <span className="text-slate-600">Net: <strong>{perfScore.breakdown.networkScore == null ? 'N/A' : perfScore.breakdown.networkScore}</strong></span>
           <span className="text-slate-600">Stability: <strong>{perfScore.breakdown.stabilityScore}</strong></span>
         </div>
       </div>

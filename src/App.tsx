@@ -46,10 +46,10 @@ function ingestPoint(
     deviceMemoryMb: last?.deviceMemoryMb ?? null,
     dalvikMemoryMb: last?.dalvikMemoryMb ?? null,
     nativeMemoryMb: last?.nativeMemoryMb ?? null,
-    heapUsedMb: last?.heapUsedMb ?? payload.appMemoryMb,
-    heapAllocatedMb: last?.heapAllocatedMb ?? payload.appMemoryMb,
-    gcCount: last?.gcCount ?? 0,
-    gcPauseMs: last?.gcPauseMs ?? 0,
+    heapUsedMb: last?.heapUsedMb ?? null,
+    heapAllocatedMb: last?.heapAllocatedMb ?? null,
+    gcCount: last?.gcCount ?? null,
+    gcPauseMs: last?.gcPauseMs ?? null,
     fps: payload.fps,
     renderJanks: last?.renderJanks ?? 0,
     layoutMeasureMs: last?.layoutMeasureMs ?? 0,
@@ -58,12 +58,12 @@ function ingestPoint(
     animationsMs: last?.animationsMs ?? 0,
     networkUploadKb: last?.networkUploadKb ?? null,
     networkDownloadKb: last?.networkDownloadKb ?? null,
-    energyScore: last?.energyScore ?? 0,
-    batteryPercent: last?.batteryPercent ?? 0,
-    batteryTempC: last?.batteryTempC ?? 0,
-    thermalState: last?.thermalState ?? 'nominal',
-    chargingState: last?.chargingState ?? 'discharging',
-    networkType: last?.networkType ?? 'Offline',
+    energyScore: last?.energyScore ?? null,
+    batteryPercent: last?.batteryPercent ?? null,
+    batteryTempC: last?.batteryTempC ?? null,
+    thermalState: last?.thermalState ?? null,
+    chargingState: last?.chargingState ?? null,
+    networkType: last?.networkType ?? null,
     networkSpeedMbps: last?.networkSpeedMbps ?? null,
     activeScreen: last?.activeScreen ?? 'Unknown',
   };
@@ -811,7 +811,9 @@ export default function App() {
             offsetMs,
             label: `Diagnostic Screenshot (${last?.activeScreen ?? 'Viewport'})`,
             category: 'snapshot',
-            note: `Redacted UI frame captured at ${last?.fps ?? 60} FPS / ${last?.appMemoryMb ?? 400} MB RSS`,
+            note: last
+              ? `Screenshot marker at ${last.fps} FPS / ${last.appMemoryMb.toFixed(1)} MB PSS.`
+              : 'Screenshot marker. No sample was available for FPS or memory.',
           },
         ],
       }),
@@ -848,10 +850,12 @@ export default function App() {
           auditLog?: TelemetrySettings['auditLog'];
         };
         const { kept } = filterSessionsByRetention(sessions, retentionDays);
-        const safeKept = kept.length > 0 ? kept : sessions.slice(0, 1);
-        setSessions(safeKept);
-        if (!safeKept.some((s) => s.sessionId === activeSessionId) && safeKept[0]) {
-          setActiveSessionId(safeKept[0].sessionId);
+        setSessions(kept);
+        setIsStreaming(false);
+        if (kept.length === 0) {
+          setActiveSessionId('');
+        } else if (!kept.some((s) => s.sessionId === activeSessionId)) {
+          setActiveSessionId(kept[0].sessionId);
         }
         if (result.auditLog) {
           setSettings((prev) => ({ ...prev, auditLog: result.auditLog ?? prev.auditLog }));
@@ -864,7 +868,10 @@ export default function App() {
 
     const { kept, purgedIds } = filterSessionsByRetention(sessions, retentionDays);
     setSessions(kept);
-    if (!kept.some((s) => s.sessionId === activeSessionId) && kept[0]) {
+    setIsStreaming(false);
+    if (kept.length === 0) {
+      setActiveSessionId('');
+    } else if (!kept.some((s) => s.sessionId === activeSessionId)) {
       setActiveSessionId(kept[0].sessionId);
     }
     try {
@@ -927,9 +934,11 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-200 p-4 text-xs space-y-1">
-          <div className="font-semibold text-slate-800 truncate">{activeSession.device.model}</div>
+          <div className="font-semibold text-slate-800 truncate">{sessions.length === 0 ? 'No session' : activeSession.device.model}</div>
           <div className="text-slate-500 font-mono truncate">
-            {activeSession.device.osName} {activeSession.device.osVersion} · {activeSession.application.version}
+            {sessions.length === 0
+              ? 'Start a profile or replay a sample capture'
+              : `${activeSession.device.osName} ${activeSession.device.osVersion} · ${activeSession.application.version}`}
           </div>
           <div className="text-[11px] text-slate-400 font-mono">
             Push: {settings.pushBatchSizeKb}KB / {settings.pushFlushIntervalSec}s
@@ -956,7 +965,7 @@ export default function App() {
               <span aria-hidden="true">/</span>
               <span className="text-slate-700 font-medium whitespace-nowrap">{currentNavLabel}</span>
               <span aria-hidden="true" className="hidden sm:inline">/</span>
-              <span className="hidden sm:inline font-mono text-slate-500 truncate">{activeSession.sessionId}</span>
+              <span className="hidden sm:inline font-mono text-slate-500 truncate">{sessions.length === 0 ? '—' : activeSession.sessionId}</span>
             </div>
           </div>
 
@@ -964,9 +973,10 @@ export default function App() {
             <label htmlFor="header-session-select" className="sr-only">Active monitoring session</label>
             <select
               id="header-session-select"
-              value={activeSession.sessionId}
+              value={sessions.length === 0 ? '' : activeSession.sessionId}
               onChange={(e) => {
                 const nextId = e.target.value;
+                if (sessions.length === 0) return;
                 const leaving = sessions.find((session) => session.sessionId === activeSession.sessionId);
                 if (leaving?.collector && (isStreaming || leaving.status === 'running') && leaving.sessionId !== nextId) {
                   void fetch('/api/profile/pause', {
@@ -1035,6 +1045,10 @@ export default function App() {
                 ))}
               </div>
               <div className="h-80 rounded-xl bg-slate-200 animate-pulse" />
+            </div>
+          ) : sessions.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
+              No sessions remain. Start a device profile or replay a sample capture from Live Monitor.
             </div>
           ) : (
             <>

@@ -72,10 +72,10 @@ export interface MetricPoint {
   deviceMemoryMb: number | null;
   dalvikMemoryMb: number | null;
   nativeMemoryMb: number | null;
-  heapUsedMb: number;
-  heapAllocatedMb: number;
-  gcCount: number;
-  gcPauseMs: number;
+  heapUsedMb: number | null;
+  heapAllocatedMb: number | null;
+  gcCount: number | null;
+  gcPauseMs: number | null;
   fps: number;
   renderJanks: number;
   layoutMeasureMs: number;
@@ -84,12 +84,12 @@ export interface MetricPoint {
   animationsMs: number;
   networkUploadKb: number | null;
   networkDownloadKb: number | null;
-  energyScore: number;
-  batteryPercent: number;
-  batteryTempC: number;
-  thermalState: ThermalState;
-  chargingState: 'charging' | 'discharging' | 'full';
-  networkType: NetworkType;
+  energyScore: number | null;
+  batteryPercent: number | null;
+  batteryTempC: number | null;
+  thermalState: ThermalState | null;
+  chargingState: 'charging' | 'discharging' | 'full' | null;
+  networkType: NetworkType | null;
   networkSpeedMbps: number | null;
   activeScreen: string;
 }

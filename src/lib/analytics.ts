@@ -112,7 +112,9 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   const tailSamples = points.slice(-Math.min(5, Math.floor(points.length / 3)));
   const tailMin = Math.min(...tailSamples.map((p) => p.appMemoryMb));
   const failedReturn = tailMin > baselineMemoryMb * 1.12;
-  const totalGc = points.reduce((acc, p) => acc + p.gcCount, 0);
+  const gcSamples = points.map((point) => point.gcCount).filter((value): value is number => value != null);
+  const totalGc = gcSamples.reduce((acc, value) => acc + value, 0);
+  const gcLabel = gcSamples.length === 0 ? 'GC counts were not collected' : `${totalGc} GC events`;
 
   const suspected = growthPercent >= 15 && failedReturn;
   const confidence: 'low' | 'moderate' | 'high' =
@@ -130,11 +132,11 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   ];
 
   if (tailMin <= baselineMemoryMb * 1.05) {
-    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) returned to the ${baselineMemoryMb} MB baseline after ${totalGc} GC events.`);
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) returned to the ${baselineMemoryMb} MB baseline after ${gcLabel}.`);
   } else if (failedReturn) {
-    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) stayed more than 12% above the ${baselineMemoryMb} MB baseline after ${totalGc} GC events.`);
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) stayed more than 12% above the ${baselineMemoryMb} MB baseline after ${gcLabel}.`);
   } else {
-    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) is above the ${baselineMemoryMb} MB baseline and under the 12% retention threshold after ${totalGc} GC events.`);
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) is above the ${baselineMemoryMb} MB baseline and under the 12% retention threshold after ${gcLabel}.`);
   }
 
   const lastPoint = points[points.length - 1];
@@ -291,7 +293,7 @@ export function evaluatePointAlerts(
       severity: point.thermalState === 'critical' ? 'critical' : 'warning',
       category: 'Thermal',
       title: `Device thermal throttling (${point.thermalState})`,
-      metricValue: `${point.batteryTempC.toFixed(1)} °C`,
+      metricValue: point.batteryTempC == null ? 'UNAVAIL' : `${point.batteryTempC.toFixed(1)} °C`,
       thresholdValue: 'Thermal nominal',
       relatedScreen: point.activeScreen,
       relatedTraceId: null,
@@ -413,8 +415,9 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
   const baseApiP95 = computePercentiles(baseline.apis.map((a) => a.durationMs)).p95;
   const currApiP95 = computePercentiles(current.apis.map((a) => a.durationMs)).p95;
 
-  const baseEnergy = avg(baseline.metrics.map((m) => m.energyScore));
-  const currEnergy = avg(current.metrics.map((m) => m.energyScore));
+  const measured = (values: Array<number | null>) => values.filter((value): value is number => value != null);
+  const baseEnergy = avg(measured(baseline.metrics.map((m) => m.energyScore)));
+  const currEnergy = avg(measured(current.metrics.map((m) => m.energyScore)));
 
   const buildRow = (
     label: string,
@@ -512,7 +515,7 @@ export interface PerformanceScoreResult {
     cpuScore: number;
     memoryScore: number;
     renderScore: number;
-    networkScore: number;
+    networkScore: number | null;
     stabilityScore: number;
   };
 }
@@ -534,30 +537,34 @@ export function computeAppPerformanceScore(
     return {
       score: null,
       grade: 'N/A',
-      breakdown: { cpuScore: 0, memoryScore: 0, renderScore: 0, networkScore: 0, stabilityScore: 0 },
+      breakdown: { cpuScore: 0, memoryScore: 0, renderScore: 0, networkScore: null, stabilityScore: 0 },
     };
   }
   const avgCpu = pts.reduce((s, p) => s + p.appCpuPercent, 0) / pts.length;
   const peakMem = Math.max(...pts.map((p) => p.appMemoryMb));
   const avgFps = pts.reduce((s, p) => s + p.fps, 0) / pts.length;
-  const apiP95 = computePercentiles(session.apis.map((a) => a.durationMs)).p95;
+  const hasApiSamples = session.apis.length > 0;
+  const apiP95 = hasApiSamples ? computePercentiles(session.apis.map((a) => a.durationMs)).p95 : 0;
 
   const cpuScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avgCpu - 20) * 1.1)));
   const memoryScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, peakMem - 350) * 0.14)));
   const renderScore = Math.max(0, Math.min(100, Math.round((avgFps / 60) * 100)));
-  const networkScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, apiP95 - 500) * 0.018)));
+  const networkScore = hasApiSamples
+    ? Math.max(0, Math.min(100, Math.round(100 - Math.max(0, apiP95 - 500) * 0.018)))
+    : null;
   const stabilityScore = Math.max(0, 100 - session.crashes.length * 35);
+  const networkWeight = networkScore == null ? 0 : weights.networkWeight;
 
   const totalW = Math.max(
     1,
-    weights.cpuWeight + weights.memoryWeight + weights.renderWeight + weights.networkWeight + weights.stabilityWeight
+    weights.cpuWeight + weights.memoryWeight + weights.renderWeight + networkWeight + weights.stabilityWeight
   );
 
   const weighted =
     (cpuScore * weights.cpuWeight +
       memoryScore * weights.memoryWeight +
       renderScore * weights.renderWeight +
-      networkScore * weights.networkWeight +
+      (networkScore ?? 0) * networkWeight +
       stabilityScore * weights.stabilityWeight) /
     totalW;
 
