@@ -102,16 +102,16 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-sm font-semibold text-slate-900">Power Consumption Breakdown</h2>
             <p className="text-xs text-slate-500">
-              Estimated component share (OS does not expose per-thread mAh on unprivileged builds)
+              Illustrative split only. This session does not contain per-component coulomb readings.
             </p>
           </div>
 
           <div className="space-y-3 text-xs">
             {[
-              { label: 'CPU Execution & SDK Loops', pct: 44, color: 'bg-blue-600', note: 'Measured via CPU time & frequency state' },
-              { label: 'Cellular / Wi-Fi Radio Tail', pct: 27, color: 'bg-red-500', note: 'Driven by API bursts & retries' },
-              { label: 'Display & GPU Compositor', pct: 21, color: 'bg-violet-600', note: 'Layout passes & animations on Fund Transfer' },
-              { label: 'Location / Wakelocks / Background', pct: 8, color: 'bg-emerald-600', note: 'BioCatch & telemetry 60s flush window' },
+              { label: 'CPU Execution & SDK Loops', pct: 44, color: 'bg-blue-600', note: 'Illustration, not measured from this session' },
+              { label: 'Cellular / Wi-Fi Radio Tail', pct: 27, color: 'bg-red-500', note: 'Illustration, not measured from this session' },
+              { label: 'Display & GPU Compositor', pct: 21, color: 'bg-violet-600', note: 'Illustration, not measured from this session' },
+              { label: 'Location / Wakelocks / Background', pct: 8, color: 'bg-emerald-600', note: 'Illustration, not measured from this session' },
             ].map((row) => (
               <div key={row.label} className="space-y-1">
                 <div className="flex justify-between">

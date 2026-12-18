@@ -31,6 +31,44 @@ import { generatePerfettoTraceForScenario } from './lib/perfetto';
 import { DEFAULT_SETTINGS, SEED_DEVICES, SEED_SESSIONS } from './lib/seedSessions';
 import type { DeviceInfo, MetricPoint, PerfettoTraceData, SessionData, TelemetrySettings } from './lib/types';
 
+function ingestPoint(
+  last: MetricPoint | undefined,
+  offsetMs: number,
+  payload: { appCpuPercent: number; appMemoryMb: number; fps: number }
+): MetricPoint {
+  return {
+    timestamp: new Date().toISOString(),
+    offsetMs,
+    appCpuPercent: payload.appCpuPercent,
+    deviceCpuPercent: last?.deviceCpuPercent ?? null,
+    threads: last?.threads ?? null,
+    appMemoryMb: payload.appMemoryMb,
+    deviceMemoryMb: last?.deviceMemoryMb ?? null,
+    dalvikMemoryMb: last?.dalvikMemoryMb ?? null,
+    nativeMemoryMb: last?.nativeMemoryMb ?? null,
+    heapUsedMb: last?.heapUsedMb ?? payload.appMemoryMb,
+    heapAllocatedMb: last?.heapAllocatedMb ?? payload.appMemoryMb,
+    gcCount: last?.gcCount ?? 0,
+    gcPauseMs: last?.gcPauseMs ?? 0,
+    fps: payload.fps,
+    renderJanks: last?.renderJanks ?? 0,
+    layoutMeasureMs: last?.layoutMeasureMs ?? 0,
+    drawTimeMs: last?.drawTimeMs ?? 0,
+    inputEventsMs: last?.inputEventsMs ?? 0,
+    animationsMs: last?.animationsMs ?? 0,
+    networkUploadKb: last?.networkUploadKb ?? null,
+    networkDownloadKb: last?.networkDownloadKb ?? null,
+    energyScore: last?.energyScore ?? 0,
+    batteryPercent: last?.batteryPercent ?? 0,
+    batteryTempC: last?.batteryTempC ?? 0,
+    thermalState: last?.thermalState ?? 'nominal',
+    chargingState: last?.chargingState ?? 'discharging',
+    networkType: last?.networkType ?? 'Offline',
+    networkSpeedMbps: last?.networkSpeedMbps ?? null,
+    activeScreen: last?.activeScreen ?? 'Unknown',
+  };
+}
+
 type NavTab =
   | 'overview'
   | 'live'
@@ -71,9 +109,6 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-
-  // Track active leak or workload state for realistic live simulation
-  const leakBiasRef = useRef<number>(0);
 
   // Hydrate from Express local storage backend on mount
   useEffect(() => {
@@ -176,6 +211,10 @@ export default function App() {
 
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+  const pollMs = Math.max(
+    250,
+    sessions.find((session) => session.sessionId === activeSessionId)?.samplingIntervalMs ?? 1000
+  );
 
   // Pull measured samples from the collector. Recorded examples are not extended with invented points.
   useEffect(() => {
@@ -198,14 +237,23 @@ export default function App() {
     void pull();
     const timer = setInterval(() => {
       void pull();
-    }, 1000);
+    }, pollMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isStreaming, activeSessionId]);
+  }, [isStreaming, activeSessionId, pollMs]);
 
   const adoptMeasuredSession = useCallback((session: SessionData) => {
+    for (const item of sessionsRef.current) {
+      if (item.sessionId !== session.sessionId && item.collector && item.status === 'running') {
+        void fetch('/api/profile/pause', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: item.sessionId }),
+        });
+      }
+    }
     setStreamNotice(null);
     setSessions((prev) => {
       const next = [session, ...prev.filter((item) => item.sessionId !== session.sessionId)];
@@ -247,8 +295,8 @@ export default function App() {
   };
 
   const handlePauseStream = async () => {
-    setIsStreaming(false);
     if (!activeSession?.collector) {
+      setIsStreaming(false);
       updateActiveSession((curr) => ({ ...curr, status: 'paused' }), true);
       return;
     }
@@ -258,19 +306,21 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: activeSession.sessionId }),
       });
-      if (res.ok) {
-        const body = (await res.json()) as SessionData;
-        setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      const body = (await res.json()) as SessionData & { error?: string };
+      if (!res.ok) {
+        setStreamNotice(body.error || 'Could not pause profiling');
+        return;
       }
+      setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      setIsStreaming(false);
     } catch {
       setStreamNotice('Profiler API is unreachable.');
     }
   };
 
   const handleStopAndSave = async () => {
-    setIsStreaming(false);
-    leakBiasRef.current = 0;
     if (!activeSession?.collector) {
+      setIsStreaming(false);
       updateActiveSession(
         (curr) => ({
           ...curr,
@@ -287,18 +337,36 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: activeSession.sessionId }),
       });
-      if (res.ok) {
-        const body = (await res.json()) as SessionData;
-        setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      const body = (await res.json()) as SessionData & { error?: string };
+      if (!res.ok) {
+        setStreamNotice(body.error || 'Could not stop profiling');
+        return;
       }
+      setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      setIsStreaming(false);
     } catch {
       setStreamNotice('Profiler API is unreachable.');
     }
   };
 
-  const handleClearSession = () => {
+  const handleClearSession = async () => {
+    if (activeSession?.collector && (isStreaming || activeSession.status === 'running')) {
+      try {
+        const res = await fetch('/api/profile/pause', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: activeSession.sessionId }),
+        });
+        if (!res.ok) {
+          setStreamNotice('Pause the profile before clearing samples.');
+          return;
+        }
+      } catch {
+        setStreamNotice('Profiler API is unreachable.');
+        return;
+      }
+    }
     setIsStreaming(false);
-    leakBiasRef.current = 0;
     updateActiveSession(
       (curr) => ({
         ...curr,
@@ -321,6 +389,15 @@ export default function App() {
       }),
       true
     );
+    setSettings((prev) => {
+      const next = { ...prev, samplingMode: mode };
+      void fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      return next;
+    });
   };
 
   const handleAddBookmark = (label: string, note: string) => {
@@ -365,7 +442,6 @@ export default function App() {
         patch = { appCpuPercent: 215, deviceCpuPercent: curr.device.capabilities.deviceCpu === 'available' ? 480 : null, appMemoryMb: (last?.appMemoryMb ?? 380) + 65, fps: 28, renderJanks: 24, energyScore: 620, activeScreen: screen };
         logMsg = 'Simulated Cold Launch NLI + SDK initialization burst (Lookout/RASP/BioCatch)';
       } else if (kind === 'leak') {
-        leakBiasRef.current = 18;
         screen = 'Dashboard';
         patch = { appCpuPercent: 72, appMemoryMb: (last?.appMemoryMb ?? 420) + 145, dalvikMemoryMb: curr.device.capabilities.dalvikHeap === 'available' ? ((last?.dalvikMemoryMb ?? 240) + 95) : null, fps: 42, renderJanks: 14, activeScreen: screen };
         logMsg = 'Memory leak scenario injected: DashboardViewModel retaining 145 MB bitmap cache across navigation';
@@ -467,6 +543,19 @@ export default function App() {
   };
 
   const handleDeleteSession = async (id: string) => {
+    const target = sessionsRef.current.find((session) => session.sessionId === id);
+    if (target?.collector) {
+      try {
+        await fetch('/api/profile/stop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: id }),
+        });
+      } catch {
+        // The delete still removes the saved files.
+      }
+      if (activeSessionId === id) setIsStreaming(false);
+    }
     setSessions((prev) => {
       const filtered = prev.filter((s) => s.sessionId !== id);
       if (activeSessionId === id && filtered.length > 0) {
@@ -532,19 +621,25 @@ export default function App() {
           },
         }),
       });
-      if (res.ok) {
-        const result = (await res.json()) as { maskedFieldsCount: number };
-        const refreshed = await fetch(`/api/sessions/${encodeURIComponent(activeSession.sessionId)}`);
-        if (refreshed.ok) {
-          const updatedSession = (await refreshed.json()) as SessionData;
-          persistSession(updatedSession);
-        }
-        return { maskedFieldsCount: result.maskedFieldsCount };
+      if (!res.ok) {
+        const rejected = (await res.json().catch(() => null)) as { error?: string } | null;
+        setStreamNotice(rejected?.error || 'Ingest was rejected');
+        return { maskedFieldsCount: 0 };
       }
+      const result = (await res.json()) as { maskedFieldsCount: number };
+      const refreshed = await fetch(`/api/sessions/${encodeURIComponent(activeSession.sessionId)}`);
+      if (refreshed.ok) {
+        const updatedSession = (await refreshed.json()) as SessionData;
+        persistSession(updatedSession);
+      }
+      return { maskedFieldsCount: result.maskedFieldsCount };
     } catch {
-      // Fallback client-side sanitization
+      // Offline only: keep the sample the user typed. Do not copy a demo session.
     }
-    const { sanitized, maskedCount } = sanitizeTelemetryText(payload.logMessage);
+    const masked = settings.maskSensitiveData
+      ? sanitizeTelemetryText(payload.logMessage)
+      : { sanitized: payload.logMessage, maskedCount: 0 };
+    const { sanitized, maskedCount } = masked;
     updateActiveSession((curr) => {
       const last = curr.metrics[curr.metrics.length - 1];
       const offsetMs = (last?.offsetMs ?? 0) + curr.samplingIntervalMs;
@@ -552,14 +647,7 @@ export default function App() {
         ...curr,
         metrics: [
           ...curr.metrics,
-          {
-            ...(last ?? SEED_SESSIONS[0].metrics[0]),
-            timestamp: new Date().toISOString(),
-            offsetMs,
-            appCpuPercent: payload.appCpuPercent,
-            appMemoryMb: payload.appMemoryMb,
-            fps: payload.fps,
-          },
+          ingestPoint(last, offsetMs, payload),
         ],
         logs: [
           ...curr.logs,
@@ -593,7 +681,7 @@ export default function App() {
     const selectedDevice = devices.find((d) => d.deviceId === payload.deviceId);
     if (!selectedDevice?.connected) {
       setStreamNotice('That device is not connected. Plug in a phone and refresh devices, or replay the sample capture.');
-      return;
+      return false;
     }
     try {
       const res = await fetch('/api/profile/start', {
@@ -614,11 +702,13 @@ export default function App() {
       const body = (await res.json()) as SessionData & { error?: string };
       if (!res.ok) {
         setStreamNotice(body.error || 'Could not start profiling');
-        return;
+        return false;
       }
       adoptMeasuredSession(body);
+      return true;
     } catch {
       setStreamNotice('Profiler API is unreachable.');
+      return false;
     }
   };
 
@@ -743,16 +833,21 @@ export default function App() {
     );
   };
 
-  const handleApplyRetention = async (): Promise<{ purgedIds: string[]; keptCount: number }> => {
+  const handleApplyRetention = async (retentionDays: number): Promise<{ purgedIds: string[]; keptCount: number }> => {
+    setSettings((prev) => ({ ...prev, retentionDays }));
     try {
-      const res = await fetch('/api/retention/purge', { method: 'POST' });
+      const res = await fetch('/api/retention/purge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retentionDays }),
+      });
       if (res.ok) {
         const result = (await res.json()) as {
           purgedIds: string[];
           keptCount: number;
           auditLog?: TelemetrySettings['auditLog'];
         };
-        const { kept } = filterSessionsByRetention(sessions, settings.retentionDays);
+        const { kept } = filterSessionsByRetention(sessions, retentionDays);
         const safeKept = kept.length > 0 ? kept : sessions.slice(0, 1);
         setSessions(safeKept);
         if (!safeKept.some((s) => s.sessionId === activeSessionId) && safeKept[0]) {
@@ -767,7 +862,7 @@ export default function App() {
       // Offline fallback below
     }
 
-    const { kept, purgedIds } = filterSessionsByRetention(sessions, settings.retentionDays);
+    const { kept, purgedIds } = filterSessionsByRetention(sessions, retentionDays);
     setSessions(kept);
     if (!kept.some((s) => s.sessionId === activeSessionId) && kept[0]) {
       setActiveSessionId(kept[0].sessionId);
@@ -871,8 +966,17 @@ export default function App() {
               id="header-session-select"
               value={activeSession.sessionId}
               onChange={(e) => {
+                const nextId = e.target.value;
+                const leaving = sessions.find((session) => session.sessionId === activeSession.sessionId);
+                if (leaving?.collector && (isStreaming || leaving.status === 'running') && leaving.sessionId !== nextId) {
+                  void fetch('/api/profile/pause', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sessionId: leaving.sessionId }),
+                  });
+                }
                 setIsStreaming(false);
-                setActiveSessionId(e.target.value);
+                setActiveSessionId(nextId);
               }}
               className="hidden md:block max-w-[240px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800"
             >

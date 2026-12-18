@@ -493,14 +493,18 @@ export function generatePerfettoTraceForScenario(
 }
 
 export function exportPerfettoChromeTraceJson(session: SessionData): string {
-  const trace =
-    session.perfettoTrace ??
-    generatePerfettoTraceForScenario(
-      session.device,
-      'All Scenarios (Full Capture)',
-      session.application.packageName,
-      session.application.version
+  const trace = session.perfettoTrace;
+  if (!trace) {
+    return JSON.stringify(
+      {
+        displayTimeUnit: 'ms',
+        traceEvents: [],
+        note: 'No Perfetto trace is stored for this session. A generated timeline is not a device capture.',
+      },
+      null,
+      2
     );
+  }
 
   const traceEvents: Array<Record<string, unknown>> = [];
 

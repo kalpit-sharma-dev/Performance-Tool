@@ -103,7 +103,10 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
     num += (xs[i] - meanX) * (ys[i] - meanY);
     den += (xs[i] - meanX) ** 2;
   }
-  const slopeMbPerMin = den > 0 ? Number((num / den).toFixed(1)) : 0;
+  const spanMin = xs.length > 1 ? xs[xs.length - 1] - xs[0] : 0;
+  const rawSlope = den > 0 ? num / den : 0;
+  // A few seconds of samples turn a normal ramp into hundreds of MB/min. Withhold that rate.
+  const slopeMbPerMin = spanMin >= 20 / 60 ? Number(rawSlope.toFixed(1)) : 0;
 
   // Check if later samples fail to return to baseline after GC
   const tailSamples = points.slice(-Math.min(5, Math.floor(points.length / 3)));
@@ -111,9 +114,9 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   const failedReturn = tailMin > baselineMemoryMb * 1.12;
   const totalGc = points.reduce((acc, p) => acc + p.gcCount, 0);
 
-  const suspected = (growthPercent >= 15 && failedReturn) || slopeMbPerMin >= 35;
+  const suspected = growthPercent >= 15 && failedReturn;
   const confidence: 'low' | 'moderate' | 'high' =
-    growthPercent >= 30 && slopeMbPerMin >= 45
+    suspected && growthPercent >= 30 && slopeMbPerMin >= 45
       ? 'high'
       : suspected
         ? 'moderate'
@@ -121,20 +124,24 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
 
   const evidence: string[] = [
     `Measured baseline PSS: ${baselineMemoryMb} MB -> current: ${currentMemoryMb} MB (${growthPercent >= 0 ? '+' : ''}${growthPercent}%).`,
-    `Linear retention slope: ${slopeMbPerMin >= 0 ? '+' : ''}${slopeMbPerMin} MB/min across ${points.length} samples.`,
+    spanMin >= 20 / 60
+      ? `Linear retention slope: ${slopeMbPerMin >= 0 ? '+' : ''}${slopeMbPerMin} MB/min across ${points.length} samples.`
+      : `Per-minute slope is withheld. These samples span ${(spanMin * 60).toFixed(0)}s, which is too short for a MB/min rate.`,
   ];
 
-  if (failedReturn) {
-    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) remained >12% above baseline even after ${totalGc} GC cycles.`);
+  if (tailMin <= baselineMemoryMb * 1.05) {
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) returned to the ${baselineMemoryMb} MB baseline after ${totalGc} GC events.`);
+  } else if (failedReturn) {
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) stayed more than 12% above the ${baselineMemoryMb} MB baseline after ${totalGc} GC events.`);
   } else {
-    evidence.push(`Heap reclaimed near baseline (${tailMin.toFixed(1)} MB) after GC events.`);
+    evidence.push(`Tail minimum (${tailMin.toFixed(1)} MB) is above the ${baselineMemoryMb} MB baseline and under the 12% retention threshold after ${totalGc} GC events.`);
   }
 
   const lastPoint = points[points.length - 1];
   const suspectComponent =
     (lastPoint.nativeMemoryMb ?? 0) > (lastPoint.dalvikMemoryMb ?? 0)
-      ? 'Native Bitmap / WebView Cache (Native Heap)'
-      : 'Dashboard ViewModel / Retained Listeners (Dalvik/JVM Heap)';
+      ? 'Latest sample: native heap is larger than the Java heap'
+      : 'Latest sample: Java heap is larger than the native heap';
 
   return {
     suspected,
@@ -145,7 +152,7 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
     netGrowthMb,
     growthPercent,
     slopeMbPerMin,
-    retainedObjectsCount: suspected ? Math.max(18, Math.round(netGrowthMb * 2.4)) : 0,
+    retainedObjectsCount: 0,
     suspectComponent: suspected ? suspectComponent : 'Nominal memory lifecycle',
     evidence,
   };
@@ -304,6 +311,12 @@ export function correlateIncidentTimeline(
 ): CorrelatedIncident | null {
   if (points.length === 0) return null;
 
+  const baselineMem = points[0].appMemoryMb;
+  const worthReporting = points.some(
+    (point) => point.appCpuPercent >= 70 || point.fps < 40 || point.renderJanks > 8 || point.appMemoryMb - baselineMem >= 80
+  );
+  if (!worthReporting) return null;
+
   // Find peak CPU or lowest FPS window
   let peakPoint = points[0];
   for (const p of points) {
@@ -326,7 +339,6 @@ export function correlateIncidentTimeline(
     });
   }
 
-  const baselineMem = points[0].appMemoryMb;
   steps.push({
     offsetMs: peakPoint.offsetMs,
     timeLabel: formatOffsetTime(peakPoint.offsetMs),
@@ -356,7 +368,7 @@ export function correlateIncidentTimeline(
   steps.sort((a, b) => a.offsetMs - b.offsetMs);
 
   const measuredFacts = [
-    `Measured peak App CPU of ${peakPoint.appCpuPercent.toFixed(1)}% with ${peakPoint.threads} active threads.`,
+    `Measured peak App CPU of ${peakPoint.appCpuPercent.toFixed(1)}% with ${peakPoint.threads == null ? 'thread count unavailable' : `${peakPoint.threads} active threads`}.`,
     `Measured memory delta of +${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB from session start.`,
     slowApi
       ? `Measured ${slowApi.endpoint} latency at ${slowApi.durationMs} ms on ${slowApi.networkType}.`
@@ -494,8 +506,8 @@ export function analyzeUserJourney(steps: JourneyStepRecord[]): UserJourneyAnaly
 }
 
 export interface PerformanceScoreResult {
-  score: number;
-  grade: 'Good' | 'Fair' | 'Poor';
+  score: number | null;
+  grade: 'Good' | 'Fair' | 'Poor' | 'N/A';
   breakdown: {
     cpuScore: number;
     memoryScore: number;
@@ -518,9 +530,16 @@ export function computeAppPerformanceScore(
   weights: PerformanceScoreWeights = DEFAULT_SCORE_WEIGHTS
 ): PerformanceScoreResult {
   const pts = session.metrics;
-  const avgCpu = pts.length ? pts.reduce((s, p) => s + p.appCpuPercent, 0) / pts.length : 0;
-  const peakMem = pts.length ? Math.max(...pts.map((p) => p.appMemoryMb)) : 0;
-  const avgFps = pts.length ? pts.reduce((s, p) => s + p.fps, 0) / pts.length : 60;
+  if (pts.length === 0) {
+    return {
+      score: null,
+      grade: 'N/A',
+      breakdown: { cpuScore: 0, memoryScore: 0, renderScore: 0, networkScore: 0, stabilityScore: 0 },
+    };
+  }
+  const avgCpu = pts.reduce((s, p) => s + p.appCpuPercent, 0) / pts.length;
+  const peakMem = Math.max(...pts.map((p) => p.appMemoryMb));
+  const avgFps = pts.reduce((s, p) => s + p.fps, 0) / pts.length;
   const apiP95 = computePercentiles(session.apis.map((a) => a.durationMs)).p95;
 
   const cpuScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avgCpu - 20) * 1.1)));

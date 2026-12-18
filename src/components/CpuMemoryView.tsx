@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera, Cpu, HardDrive } from 'lucide-react';
 import { detectMemoryLeak, formatOffsetTime } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
@@ -17,35 +17,37 @@ interface HeapSnapshot {
   retainedObjects: number | null;
 }
 
+function buildHeapSnapshots(metrics: SessionData['metrics']): HeapSnapshot[] {
+  const first = metrics[0];
+  const mid = metrics[Math.floor(metrics.length / 2)] ?? first;
+  if (!first) return [];
+  return [
+    {
+      id: 'SNAP_BASE',
+      label: `Baseline (${first.activeScreen})`,
+      offsetMs: first.offsetMs,
+      pssMb: first.appMemoryMb,
+      dalvikMb: first.dalvikMemoryMb,
+      nativeMb: first.nativeMemoryMb,
+      retainedObjects: null,
+    },
+    {
+      id: 'SNAP_MID',
+      label: `Post-Navigation (${mid.activeScreen})`,
+      offsetMs: mid.offsetMs,
+      pssMb: mid.appMemoryMb,
+      dalvikMb: mid.dalvikMemoryMb,
+      nativeMb: mid.nativeMemoryMb,
+      retainedObjects: null,
+    },
+  ];
+}
+
 export function CpuMemoryView({ session }: CpuMemoryViewProps) {
   const metrics = session.metrics;
   const latest = metrics[metrics.length - 1];
   const leak = detectMemoryLeak(metrics);
-  const [snapshots, setSnapshots] = useState<HeapSnapshot[]>(() => {
-    const first = metrics[0];
-    const mid = metrics[Math.floor(metrics.length / 2)] ?? first;
-    if (!first) return [];
-    return [
-      {
-        id: 'SNAP_BASE',
-        label: `Baseline (${first.activeScreen})`,
-        offsetMs: first.offsetMs,
-        pssMb: first.appMemoryMb,
-        dalvikMb: first.dalvikMemoryMb,
-        nativeMb: first.nativeMemoryMb,
-        retainedObjects: null,
-      },
-      {
-        id: 'SNAP_MID',
-        label: `Post-Navigation (${mid.activeScreen})`,
-        offsetMs: mid.offsetMs,
-        pssMb: mid.appMemoryMb,
-        dalvikMb: mid.dalvikMemoryMb,
-        nativeMb: mid.nativeMemoryMb,
-        retainedObjects: null,
-      },
-    ];
-  });
+  const [snapshots, setSnapshots] = useState<HeapSnapshot[]>(() => buildHeapSnapshots(metrics));
 
   const captureSnapshot = () => {
     if (!latest) return;
@@ -71,6 +73,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
 
   const flameFrames = session.flameFrames ?? [];
   const [selectedFrameId, setSelectedFrameId] = useState<string>(flameFrames[0]?.id ?? '');
+
+  useEffect(() => {
+    setSnapshots(buildHeapSnapshots(session.metrics));
+    setSelectedFrameId(session.flameFrames?.[0]?.id ?? '');
+  }, [session.sessionId]);
   const selectedFrame = flameFrames.find((f) => f.id === selectedFrameId) ?? flameFrames[0] ?? null;
   const maxDepth = Math.max(0, ...flameFrames.map((f) => f.depth));
 
@@ -205,7 +212,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">CPU Call-Stack Flame Graph</h2>
-              <p className="text-xs text-slate-500">Click any stack frame to inspect self vs inclusive execution time</p>
+              <p className="text-xs text-slate-500">
+                {session.collectionSource === 'recorded-example'
+                  ? 'Recorded example stacks shipped with this demo. A device profile does not include symbol stacks.'
+                  : 'Click any stack frame to inspect self vs inclusive execution time.'}
+              </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-slate-600">
               <span><span className="inline-block h-2 w-2 rounded-sm bg-blue-600 mr-1" />UI Thread</span>

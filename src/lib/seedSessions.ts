@@ -364,6 +364,7 @@ export const SEED_SESSIONS: SessionData[] = [
   {
     schemaVersion: '1.0',
     sessionId: 'SESSION_20261217_001',
+    collectionSource: 'recorded-example',
     name: 'Banking Release v5.2.0 — NLI to Fund Transfer',
     startTime: '2026-12-17T10:00:00.000Z',
     endTime: '2026-12-17T10:01:35.000Z',
@@ -860,6 +861,7 @@ export const SEED_SESSIONS: SessionData[] = [
   {
     schemaVersion: '1.0',
     sessionId: 'SESSION_20261216_002',
+    collectionSource: 'recorded-example',
     name: 'Baseline Release v5.1.0 — Regression Benchmark',
     startTime: '2026-12-16T14:20:00.000Z',
     endTime: '2026-12-16T14:21:00.000Z',
@@ -962,6 +964,7 @@ export const SEED_SESSIONS: SessionData[] = [
   {
     schemaVersion: '1.0',
     sessionId: 'SESSION_20261216_003',
+    collectionSource: 'recorded-example',
     name: 'iOS 18 MetricKit & Signpost Verification (v5.2.0)',
     startTime: '2026-12-16T16:05:00.000Z',
     endTime: '2026-12-16T16:05:50.000Z',

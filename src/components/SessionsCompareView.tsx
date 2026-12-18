@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeftRight, CheckCircle2, Trash2 } from 'lucide-react';
 import { compareSessions } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
@@ -18,6 +18,15 @@ export function SessionsCompareView({
 }: SessionsCompareViewProps) {
   const [baselineId, setBaselineId] = useState<string>(() => sessions[1]?.sessionId ?? sessions[0]?.sessionId ?? '');
   const [currentId, setCurrentId] = useState<string>(() => activeSessionId || sessions[0]?.sessionId || '');
+
+  useEffect(() => {
+    if (!sessions.some((session) => session.sessionId === baselineId)) {
+      setBaselineId(sessions[1]?.sessionId ?? sessions[0]?.sessionId ?? '');
+    }
+    if (!sessions.some((session) => session.sessionId === currentId)) {
+      setCurrentId(activeSessionId || sessions[0]?.sessionId || '');
+    }
+  }, [sessions, baselineId, currentId, activeSessionId]);
 
   const baselineSession = sessions.find((s) => s.sessionId === baselineId) ?? sessions[0];
   const currentSession = sessions.find((s) => s.sessionId === currentId) ?? sessions[0];

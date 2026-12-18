@@ -44,7 +44,7 @@ interface LiveProfilerViewProps {
     version: string;
     categories: string[];
     authorizedConsent: boolean;
-  }) => void;
+  }) => Promise<boolean>;
   onCaptureArtifact: (kind: 'screenshot' | 'system_trace') => Promise<{ ok: boolean; message: string }>;
   onSessionReady: (session: SessionData) => void;
 }
@@ -401,10 +401,10 @@ export function LiveProfilerView({
 
       {showNewSession && (
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!consentChecked) return;
-            onCreateSession({
+            const started = await onCreateSession({
               name: newName.trim() || 'Authorized Profiling Session',
               deviceId: newDeviceId,
               appName: newAppName.trim() || 'FinBank Mobile',
@@ -413,6 +413,7 @@ export function LiveProfilerView({
               categories: newCategories,
               authorizedConsent: consentChecked,
             });
+            if (!started) return;
             setShowNewSession(false);
             setConsentChecked(false);
             setZoomRange(null);
@@ -641,27 +642,34 @@ export function LiveProfilerView({
 
                   {/* Render enabled telemetry lines */}
                   {SERIES_CONFIG.filter((s) => s.key !== 'marks' && enabledSeries[s.key]).map((series) => {
-                    const pts: string[] = [];
+                    const segments: string[][] = [];
+                    let segment: string[] = [];
                     visiblePoints.forEach((p, idx) => {
                       const val = getMetricValue(p, series.key);
-                      if (val === null || val === undefined) return;
+                      if (val === null || val === undefined) {
+                        if (segment.length > 0) segments.push(segment);
+                        segment = [];
+                        return;
+                      }
                       const x = visiblePoints.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (visiblePoints.length - 1)) * plotW;
                       const norm = Math.min(1, Math.max(0, val / series.maxScale));
                       const y = padTop + plotH - norm * plotH;
-                      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+                      segment.push(`${x.toFixed(1)},${y.toFixed(1)}`);
                     });
-                    if (pts.length < 2) return null;
-                    return (
+                    if (segment.length > 0) segments.push(segment);
+                    const drawn = segments.filter((points) => points.length >= 2);
+                    if (drawn.length === 0) return null;
+                    return drawn.map((points, segmentIndex) => (
                       <polyline
-                        key={series.key}
+                        key={`${series.key}-${segmentIndex}`}
                         fill="none"
                         stroke={series.color}
                         strokeWidth={highQualityChart ? 1.8 : 1.2}
+                        points={points.join(' ')}
                         strokeLinejoin="round"
                         opacity={0.92}
-                        points={pts.join(' ')}
                       />
-                    );
+                    ));
                   })}
 
                   {/* Drag brush selection box */}

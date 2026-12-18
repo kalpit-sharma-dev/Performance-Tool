@@ -59,6 +59,7 @@ function ensureStorageReady(): void {
 function backfillSessionFromSeed(parsed: SessionData): SessionData {
   const seedMatch = SEED_SESSIONS.find((s) => s.sessionId === parsed.sessionId);
   if (seedMatch) {
+    parsed.collectionSource ??= seedMatch.collectionSource;
     parsed.authorizedConsent ??= seedMatch.authorizedConsent;
     parsed.selectedCategories ??= seedMatch.selectedCategories;
     parsed.storageSummary ??= seedMatch.storageSummary;
@@ -467,7 +468,8 @@ async function startServer(): Promise<void> {
     res.json({ saved: true, sessionId: body.sessionId });
   });
 
-  app.delete('/api/sessions/:id', (req, res) => {
+  app.delete('/api/sessions/:id', async (req, res) => {
+    await stopProfile(req.params.id);
     const safeId = req.params.id.replace(/[^a-zA-Z0-9_-]/g, '_');
     const dir = path.join(SESSIONS_DIR, safeId);
     if (fs.existsSync(dir)) {
@@ -486,8 +488,12 @@ async function startServer(): Promise<void> {
     res.json({ deleted: true, sessionId: safeId });
   });
 
-  app.post('/api/retention/purge', (_req, res) => {
+  app.post('/api/retention/purge', (req, res) => {
     const settings = readSettingsFromDisk();
+    const requestedDays = Number(req.body?.retentionDays);
+    if (Number.isFinite(requestedDays) && requestedDays >= 1) {
+      settings.retentionDays = Math.round(requestedDays);
+    }
     const all = readAllSessionsFromDisk();
     const { kept, purgedIds } = filterSessionsByRetention(all, settings.retentionDays);
     for (const id of purgedIds) {

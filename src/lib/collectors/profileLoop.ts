@@ -565,6 +565,17 @@ async function appendIosNote(job: ActiveJob, session: SessionData): Promise<void
   rememberWarnings(job, session, [message], offsetMs);
 }
 
+async function pauseOtherJobs(exceptId: string): Promise<void> {
+  const ids = [...jobs.keys()].filter((id) => id !== exceptId);
+  for (const id of ids) {
+    try {
+      await pauseProfile(id);
+    } catch {
+      stopJob(id);
+    }
+  }
+}
+
 function arm(job: ActiveJob): void {
   if (job.timer) clearInterval(job.timer);
   job.timer = setInterval(() => {
@@ -635,6 +646,7 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     seenLogs: new Set(),
     timer: null,
   };
+  await pauseOtherJobs(session.sessionId);
   requireStore().writeSession(session);
   jobs.set(session.sessionId, job);
   await tick(session.sessionId);
@@ -683,6 +695,7 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     seenLogs: new Set(),
     timer: null,
   };
+  await pauseOtherJobs(session.sessionId);
   requireStore().writeSession(session);
   jobs.set(session.sessionId, job);
   await tick(session.sessionId);
@@ -753,6 +766,7 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     seenLogs: new Set(),
     timer: null,
   };
+  await pauseOtherJobs(session.sessionId);
   requireStore().writeSession(session);
   jobs.set(session.sessionId, job);
   await tick(session.sessionId);

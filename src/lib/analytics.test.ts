@@ -101,6 +101,16 @@ test('detectMemoryLeak flags monotonic memory growth that fails to return to bas
   assert.ok(result.slopeMbPerMin > 100);
 });
 
+test('detectMemoryLeak does not treat a short rise that returns to baseline as a leak', () => {
+  const wave = [371, 391, 411, 441, 421, 391, 371, 381];
+  const points = wave.map((appMemoryMb, index) => makePoint({ offsetMs: index * 1000, appMemoryMb }));
+  const result = detectMemoryLeak(points);
+  assert.equal(result.suspected, false);
+  assert.equal(result.slopeMbPerMin, 0);
+  assert.equal(result.retainedObjectsCount, 0);
+  assert.ok(result.evidence.some((line) => line.includes('withheld')));
+});
+
 test('detectMemoryLeak clears stable memory workloads', () => {
   const points = [
     makePoint({ offsetMs: 0, appMemoryMb: 310 }),
@@ -325,10 +335,35 @@ test('computeAppPerformanceScore produces lower score for degraded sessions and 
 
   const hScore = computeAppPerformanceScore(healthy);
   const dScore = computeAppPerformanceScore(degraded);
-  assert.ok(hScore.score >= 85);
+  assert.ok(hScore.score != null && hScore.score >= 85);
   assert.equal(hScore.grade, 'Good');
-  assert.ok(dScore.score < 50);
+  assert.ok(dScore.score != null && dScore.score < 50);
   assert.equal(dScore.grade, 'Poor');
+
+  const empty = computeAppPerformanceScore({ metrics: [], apis: [], crashes: [] } as unknown as SessionData);
+  assert.equal(empty.score, null);
+  assert.equal(empty.grade, 'N/A');
+});
+
+test('correlateIncidentTimeline stays quiet when samples stay inside normal bounds', () => {
+  const calm = correlateIncidentTimeline(
+    [
+      makePoint({ offsetMs: 0, appCpuPercent: 18, fps: 60, renderJanks: 0, appMemoryMb: 320 }),
+      makePoint({ offsetMs: 1000, appCpuPercent: 24, fps: 58, renderJanks: 1, appMemoryMb: 328 }),
+    ],
+    [],
+    [],
+    []
+  );
+  assert.equal(calm, null);
+});
+
+test('chrome trace export does not invent events when the session has no trace', () => {
+  const exported = JSON.parse(
+    exportPerfettoChromeTraceJson({ perfettoTrace: undefined, application: { pid: 1 } } as unknown as SessionData)
+  ) as { traceEvents: unknown[]; note?: string };
+  assert.equal(exported.traceEvents.length, 0);
+  assert.match(exported.note ?? '', /not a device capture/);
 });
 
 test('filterSessionsByRetention removes sessions older than retentionDays', () => {
