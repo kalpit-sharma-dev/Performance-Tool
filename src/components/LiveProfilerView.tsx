@@ -56,8 +56,8 @@ interface SeriesMeta {
 
 const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'marks', label: 'Marks', unit: '', group: 'Marks', color: '#7C3AED', maxScale: 1, info: 'Journey checkpoints and developer bookmarks' },
-  { key: 'appCpuPercent', label: 'App CPU', unit: '%', group: 'CPU', color: '#2563EB', maxScale: 350, info: 'Monitored application process CPU % across cores' },
-  { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 700, info: 'Total system CPU. On iPhone this is the sysmon system CPU when that field is present.' },
+  { key: 'appCpuPercent', label: 'App CPU', unit: '%', group: 'CPU', color: '#2563EB', maxScale: 100, info: 'App CPU over the sample. 100% is one full core, so several cores can pass 100. Read from /proc/<pid>/stat for every process of the package.' },
+  { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 100, info: 'Whole device, 0–100, from /proc/stat. 100% means every core was busy, including time spent waiting on disk.' },
   { key: 'threads', label: 'Threads', unit: '', group: 'CPU', color: '#3B82F6', maxScale: 300, info: 'Active thread count inside app process' },
   { key: 'appMemoryMb', label: 'App Memory MB', unit: 'MB', group: 'Memory', color: '#B45309', maxScale: 1200, info: 'App Proportional Set Size (PSS) in MB' },
   { key: 'deviceMemoryMb', label: 'Device Memory MB', unit: 'MB', group: 'Memory', color: '#D97706', maxScale: 7000, info: 'Total device RAM used in MB' },

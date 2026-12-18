@@ -1,4 +1,4 @@
-import type { AndroidRawSample } from './androidParse';
+import { deviceCpuPercentFromProc, type AndroidRawSample } from './androidParse';
 
 const APP_CPU = [18, 24, 41, 66, 110, 72, 33, 21];
 const DEVICE_CPU = [40, 55, 88, 130, 190, 120, 70, 48];
@@ -68,7 +68,7 @@ export function expectedReplayPoint(index: number): ReplayExpectation {
   const thermalState = slot >= 6 ? 'serious' : slot >= 4 ? 'fair' : 'nominal';
   return {
     appCpuPercent: APP_CPU[slot],
-    deviceCpuPercent: DEVICE_CPU[slot],
+    deviceCpuPercent: deviceCpuPercentFromProc(procStat(null), procStat(CORE_LOADS[slot])) ?? DEVICE_CPU[slot],
     appMemoryMb: kb(pssKb),
     javaMb: kb(javaKb),
     nativeMb: kb(nativeKb),

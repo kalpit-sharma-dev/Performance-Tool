@@ -8,6 +8,9 @@ import {
   parsePmPackageList,
   parseLauncherComponent,
   parseGfxinfo,
+  appCpuPercentFromTicks,
+  deviceCpuPercentFromProc,
+  parseAppCpuTicks,
   parseCpuinfo,
   parseCpuThreads,
   parseGetprop,
@@ -86,6 +89,78 @@ test('cpuinfo sums the app process and its following thread rows', () => {
       ['RenderThread', 6],
     ]
   );
+});
+
+test('cpuinfo keeps a newly added process and every process of the package', () => {
+  const text = ` +18% 4321/com.example.mobile: 10% user + 8% kernel
+  + 9% 4322/RenderThread: 6% user + 3% kernel
+  4% 2/com.example.mobile:sandboxed: 3% user + 1% kernel
+  2% 9/u0a12:com.example.mobile: 1% user + 1% kernel
+  -3% 8/com.example.mobile:old: 2% user + 1% kernel
+  7% 10/com.example.mobile.other: 4% user + 3% kernel
+11% TOTAL: 6% user + 5% kernel`;
+  const parsed = parseCpuinfo(text, 'com.example.mobile');
+  assert.equal(parsed.appCpuPercent, 27);
+  assert.equal(parsed.deviceCpuPercent, 11);
+  const threads = parseCpuThreads(text, 'com.example.mobile', 1000);
+  assert.deepEqual(
+    threads.map((thread) => [thread.name, thread.cpuPercent]),
+    [
+      ['process', 18],
+      ['RenderThread', 9],
+      ['process', 4],
+      ['process', 2],
+      ['process', 3],
+    ]
+  );
+});
+
+test('app cpu from /proc stat is the tick delta over wall time', () => {
+  const curr = parseAppCpuTicks(`STAT:4321 (com.example.mobile) S 1 1 1 0 -1 0 0 0 0 0 200 50 0 0
+STAT:4322 (com.example.mobile:sandboxed) S 1 1 1 0 -1 0 0 0 0 0 80 20 0 0
+STAT:9999 (other) S 1 1 1 0 -1 0 0 0 0 0 500 500 0 0`);
+  assert.deepEqual(curr, { '4321': 250, '4322': 100, '9999': 1000 });
+  const named = parseAppCpuTicks('12 (My App (beta)) S 1 1 1 0 -1 4194304 0 0 0 0 40 10 0 0');
+  assert.deepEqual(named, { '12': 50 });
+  assert.equal(appCpuPercentFromTicks({ '4321': 100, '4322': 100 }, curr, 1000, 100), 150);
+  assert.equal(appCpuPercentFromTicks({ '4321': 250, '4322': 100 }, curr, 1000, 100), 0);
+  assert.equal(appCpuPercentFromTicks({ '1': 0 }, curr, 1000, 100), null);
+  assert.equal(appCpuPercentFromTicks(null, curr, 1000, 100), null);
+});
+
+test('device cpu from /proc/stat is 0-100 and counts iowait as used', () => {
+  assert.equal(deviceCpuPercentFromProc('cpu 0 0 0 0 0 0 0 0\n', 'cpu 50 0 0 50 0 0 0 0\n'), 50);
+  assert.equal(deviceCpuPercentFromProc('cpu 0 0 0 100 0 0 0 0\n', 'cpu 0 0 0 100 50 0 0 0\n'), 100);
+  assert.equal(deviceCpuPercentFromProc(null, 'cpu 50 0 0 50 0 0 0 0\n'), null);
+});
+
+test('proc counters replace a stale dumpsys cpu snapshot', () => {
+  const raw = buildReplaySample(0);
+  raw.cpuinfo = `1% 4321/com.example.mobile: 1% user + 0% kernel\n99% TOTAL: 1% user + 1% kernel`;
+  raw.appStat = 'STAT:4321 (com.example.mobile) S 1 1 1 0 -1 0 0 0 0 0 200 50 0 0';
+  raw.prevAppTicks = { '4321': 100 };
+  raw.appElapsedMs = 1000;
+  raw.clkTck = 100;
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.appCpuPercent, 150);
+  assert.equal(parsed.point.deviceCpuPercent, expectedReplayPoint(0).deviceCpuPercent);
+  assert.equal(parsed.warnings.some((warning) => warning.includes('had no rows')), false);
+});
+
+test('a quiet app reports 0% once two /proc reads exist', () => {
+  const raw = buildReplaySample(1);
+  raw.cpuinfo = '11% TOTAL: 6% user + 5% kernel';
+  raw.appStat = 'STAT:4321 (com.example.mobile) S 1 1 1 0 -1 0 0 0 0 0 40 10 0 0';
+  raw.prevAppTicks = { '4321': 50 };
+  raw.appElapsedMs = 1000;
+  raw.clkTck = 100;
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.appCpuPercent, 0);
+  assert.equal(parsed.warnings.some((warning) => warning.includes('had no rows')), false);
 });
 
 test('per-core percentages come from /proc/stat deltas', () => {

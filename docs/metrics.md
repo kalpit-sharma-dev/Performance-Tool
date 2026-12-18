@@ -7,8 +7,8 @@ A value is stored only when the device command or the app’s own post contained
 | FPS and janky frames | `dumpsys gfxinfo` | Same parser | Core Animation FPS from pymobiledevice3. Jank counts stay empty |
 | Layout, draw, input, animation time | `gfxinfo` `PROFILEDATA`, milliseconds | Same parser | Uncollected |
 | Frame-time percentiles | 50th, 90th, 95th, and 99th percentile, plus missed vsync, slow UI thread, slow bitmap uploads, and slow draw commands when those lines exist | Same parser | Uncollected |
-| App CPU % | `dumpsys cpuinfo` for the package. Android reports a single-core percentage, so the value can exceed 100 | Same parser | `sysmon` `cpuUsage` for the matched process. It can exceed 100 |
-| Device CPU % | `TOTAL` row from `dumpsys cpuinfo` | Same parser | `sysmon system` `CPUUsage` when that field is present |
+| App CPU % | Delta of `utime` + `stime` in `/proc/<pid>/stat` for every process whose command line is the package or `package:…`, divided by the wall time since the previous sample. 100% is one full core, so the value can exceed 100. The first sample falls back to `dumpsys cpuinfo`, including a process row that starts with `+` because Android marks a newly seen process that way. Thread rows are not added on top of the process row | Same parser. The sample capture has no `/proc/<pid>/stat`, so it keeps the cpuinfo process row | `sysmon` `cpuUsage` for the matched process. It can exceed 100 |
+| Device CPU % | Delta of the aggregate `cpu` line in `/proc/stat`, 0–100. Idle is the only time left out, so iowait counts as used, the same way the `TOTAL` row does. The first sample, before a delta exists, uses that `TOTAL` row | Same parser, from the two `/proc/stat` snapshots in the capture | `sysmon system` `CPUUsage` when that field is present |
 | Per-core CPU % | Delta of two `/proc/stat` reads. Empty on the first sample | Same parser | Uncollected |
 | Thread count and per-thread CPU | `/proc/<pid>/task` and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Per-thread CPU stays empty |
 | App memory | `dumpsys meminfo` PSS | Same parser | `physFootprint` in MB |

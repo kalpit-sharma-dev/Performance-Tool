@@ -65,7 +65,7 @@ export function buildDashboard(id: DashboardId, session: SessionData): Dashboard
       {
         title: 'CPU',
         unit: '%',
-        note: 'App CPU is one core on Android and can pass 100. Device CPU is the TOTAL row, or iPhone sysmon system CPU.',
+        note: 'App CPU is one core at a time and can pass 100 when the app uses several cores. Device CPU is the whole phone, 0–100, from /proc/stat. On iPhone, device CPU is sysmon system CPU.',
         series: [series(metrics, 'App', '#2563EB', (point) => point.appCpuPercent), series(metrics, 'Device', '#0284C7', (point) => point.deviceCpuPercent)],
       },
       {

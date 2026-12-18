@@ -18,6 +18,7 @@ import {
   parseAndroidOsFacts,
   parseAdbDevices,
   parseAndroidSample,
+  parseAppCpuTicks,
   parsePmPackageList,
   parseLauncherComponent,
   parseCpuCoreCount,
@@ -61,6 +62,8 @@ interface ActiveJob {
   nextAt: number;
   replayIndex: number;
   prevProcStat: string | null;
+  prevAppTicks: Record<string, number> | null;
+  prevAppSampleAt: number | null;
   prevNetRx: number | null;
   prevNetTx: number | null;
   prevReadBytes: number | null;
@@ -498,7 +501,10 @@ async function readAndroidSample(
       'echo ---TELEPHONY---',
       'dumpsys telephony.registry | grep -E "mDataConnectionState|mDataNetworkType|rsrp|rssi|ssRsrp|mSignalStrength" | head -n 30',
       'echo ---PROC---',
-      `pid=$(pidof ${packageName} | awk '{print $1}')`,
+      'pid=""',
+      'clk=$(getconf CLK_TCK 2>/dev/null)',
+      'echo "CLK:${clk:-100}"',
+      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; if [ -z "$pid" ]; then pid=\${d#/proc/}; fi;; esac; done`,
       'echo "PID:${pid}"',
       'if [ -n "$pid" ]; then echo "THREADS:$(ls /proc/$pid/task 2>/dev/null | wc -l)"; fi',
       `uid=$(dumpsys package ${packageName} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1)`,
@@ -537,6 +543,8 @@ async function readAndroidSample(
     thermal: sections.THERMAL ?? '',
     procStat: sections.PROCSTAT ?? '',
     prevProcStat: prev.proc,
+    appStat: proc,
+    clkTck: Number(proc.match(/CLK:(\d+)/)?.[1] ?? 100),
     wifi: sections.WIFI ?? '',
     telephony: sections.TELEPHONY ?? '',
     threadCount: Number.isFinite(threads) && threads > 0 ? threads : null,
@@ -561,14 +569,22 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
     rx: job.prevNetRx,
     tx: job.prevNetTx,
   });
+  const sampledAt = Date.now();
+  raw.prevAppTicks = job.prevAppTicks;
+  raw.appElapsedMs = job.prevAppSampleAt == null ? null : sampledAt - job.prevAppSampleAt;
   const parsed = parseAndroidSample(raw);
+  const ticks = parseAppCpuTicks(raw.appStat ?? '');
+  if (Object.keys(ticks).length > 0) {
+    job.prevAppTicks = ticks;
+    job.prevAppSampleAt = sampledAt;
+  }
+  job.prevProcStat = raw.procStat || job.prevProcStat;
   const offsetMs = session.metrics.length === 0 ? 0 : session.metrics[session.metrics.length - 1].offsetMs + session.samplingIntervalMs;
   if (!parsed.ok) {
     rememberWarnings(job, session, parsed.warnings, offsetMs);
     pushLog(session, 'ERROR', 'Collector', 'Sample dropped because CPU, memory, FPS, or battery could not be read.', offsetMs);
     return;
   }
-  job.prevProcStat = raw.procStat || job.prevProcStat;
   job.prevNetRx = raw.netRxBytes;
   job.prevNetTx = raw.netTxBytes;
   const point = { ...parsed.point, timestamp: new Date().toISOString(), offsetMs };
@@ -1199,6 +1215,8 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     nextAt: Date.now(),
     replayIndex: 0,
     prevProcStat: null,
+    prevAppTicks: null,
+    prevAppSampleAt: null,
     prevNetRx: null,
     prevNetTx: null,
     prevReadBytes: null,
@@ -1272,6 +1290,8 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     nextAt: Date.now(),
     replayIndex: 0,
     prevProcStat: null,
+    prevAppTicks: null,
+    prevAppSampleAt: null,
     prevNetRx: null,
     prevNetTx: null,
     prevReadBytes: null,
@@ -1350,6 +1370,8 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     nextAt: Date.now(),
     replayIndex: 0,
     prevProcStat: null,
+    prevAppTicks: null,
+    prevAppSampleAt: null,
     prevNetRx: null,
     prevNetTx: null,
     prevReadBytes: null,
@@ -1403,6 +1425,8 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
       nextAt: Date.now(),
       replayIndex: existing.metrics.length % REPLAY_FRAME_COUNT,
       prevProcStat: null,
+    prevAppTicks: null,
+    prevAppSampleAt: null,
       prevNetRx: null,
       prevNetTx: null,
     prevReadBytes: null,

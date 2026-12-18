@@ -60,7 +60,7 @@ iPhone sessions sample battery, and process CPU, memory, display FPS, and networ
 
 ## CPU & Memory
 
-App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, PSS, Java heap, and native heap follow. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
+App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. App CPU is one core at a time (100% fills one core) and comes from `/proc/<pid>/stat`. Device CPU is the whole phone on a 0–100 scale and comes from `/proc/stat`. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, PSS, Java heap, and native heap follow. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
 
 ## Battery & Network
 

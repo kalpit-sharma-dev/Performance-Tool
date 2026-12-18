@@ -30,6 +30,13 @@ export interface AndroidRawSample {
   batteryStats?: string;
   sensors?: string;
   cpuFreq?: string;
+  /** `/proc/<pid>/stat` lines for every process of the package, prefixed with `STAT:`. */
+  appStat?: string;
+  clkTck?: number | null;
+  /** utime+stime from the previous sample, keyed by pid. */
+  prevAppTicks?: Record<string, number> | null;
+  /** Milliseconds since those ticks were read. */
+  appElapsedMs?: number | null;
 }
 
 export interface ParsedAndroidSample {
@@ -186,6 +193,19 @@ export function parseDfKilobytes(text: string): { totalKb: number | null; usedKb
   return { totalKb: nums[0], usedKb: nums[1] };
 }
 
+const CPU_ROW = /^\s*([+-])?\s*([\d.]+)%\s+(\d+)\/(.+?):\s*\d/;
+
+function processNameMatches(name: string, packageName: string): boolean {
+  if (name === packageName || name.startsWith(`${packageName}:`)) return true;
+  return name.split(':').some((part) => part === packageName);
+}
+
+function readCpuRow(line: string): { prefix: string; pct: number; tid: number; name: string } | null {
+  const proc = line.match(CPU_ROW);
+  if (!proc) return null;
+  return { prefix: proc[1] ?? '', pct: Number(proc[2]), tid: Number(proc[3]), name: proc[4] };
+}
+
 export function parseCpuinfo(
   text: string,
   packageName: string
@@ -206,18 +226,16 @@ export function parseCpuinfo(
       device = Number(total[1]);
       continue;
     }
-    const proc = line.match(/^\s*(\+)?\s*([\d.]+)%\s+(\d+)\/(.+?):\s+\d/);
+    const proc = readCpuRow(line);
     if (!proc) continue;
-    const isThread = Boolean(proc[1]);
-    const pct = Number(proc[2]);
-    const name = proc[4];
-    const matchesPkg = name === packageName || name.startsWith(`${packageName}:`);
-    // The process row is the total. Lines that start with "+" are threads inside that total.
-    if (matchesPkg && !isThread) {
-      app += pct;
+    const matchesPkg = processNameMatches(proc.name, packageName);
+    // A "+" prefix means "added" on a process row and "thread" on the following rows.
+    // The process row already includes its threads, so thread rows are not added again.
+    if (matchesPkg) {
+      app += proc.pct;
       appFound = true;
       lastMatchedPackage = true;
-    } else if (isThread && lastMatchedPackage) {
+    } else if (proc.prefix === '+' && lastMatchedPackage) {
       lastMatchedPackage = true;
     } else {
       lastMatchedPackage = false;
@@ -319,29 +337,25 @@ export function parseCpuThreads(text: string, packageName: string, intervalMs: n
   const threads: ThreadCpuSample[] = [];
   let insidePackage = false;
   for (const line of text.split(/\r?\n/)) {
-    const proc = line.match(/^\s*(\+)?\s*([\d.]+)%\s+(\d+)\/(.+?):\s+\d/);
+    const proc = readCpuRow(line);
     if (!proc) continue;
-    const isThread = Boolean(proc[1]);
-    const pct = Number(proc[2]);
-    const tid = Number(proc[3]);
-    const name = proc[4];
-    const matchesPkg = name === packageName || name.startsWith(`${packageName}:`);
-    if (matchesPkg && !isThread) {
+    const matchesPkg = processNameMatches(proc.name, packageName);
+    if (matchesPkg) {
       insidePackage = true;
       threads.push({
-        tid,
+        tid: proc.tid,
         name: 'process',
         state: 'RUNNABLE',
-        cpuPercent: round(pct, 1),
-        cpuTimeMs: Math.round((pct / 100) * intervalMs),
+        cpuPercent: round(proc.pct, 1),
+        cpuTimeMs: Math.round((proc.pct / 100) * intervalMs),
       });
-    } else if (isThread && insidePackage) {
+    } else if (proc.prefix === '+' && insidePackage) {
       threads.push({
-        tid,
-        name,
+        tid: proc.tid,
+        name: proc.name,
         state: 'RUNNABLE',
-        cpuPercent: round(pct, 1),
-        cpuTimeMs: Math.round((pct / 100) * intervalMs),
+        cpuPercent: round(proc.pct, 1),
+        cpuTimeMs: Math.round((proc.pct / 100) * intervalMs),
       });
     } else {
       insidePackage = false;
@@ -646,8 +660,8 @@ export function parseNetwork(wifi: string, telephony: string) {
   return classifyRadio(wifi, telephony);
 }
 
-export function parseProcStat(text: string): Record<string, { busy: number; total: number }> {
-  const out: Record<string, { busy: number; total: number }> = {};
+export function parseProcStat(text: string): Record<string, { busy: number; idle: number; total: number }> {
+  const out: Record<string, { busy: number; idle: number; total: number }> = {};
   for (const line of text.split(/\r?\n/)) {
     const match = line.match(/^(cpu\d*)\s+(.+)$/);
     if (!match) continue;
@@ -655,9 +669,65 @@ export function parseProcStat(text: string): Record<string, { busy: number; tota
     if (parts.length < 4 || parts.some((value) => Number.isNaN(value))) continue;
     const [user, nice, system, idle, iowait = 0, irq = 0, softirq = 0, steal = 0] = parts;
     const busy = user + nice + system + irq + softirq + steal;
-    out[match[1]] = { busy, total: busy + idle + iowait };
+    out[match[1]] = { busy, idle, total: busy + idle + iowait };
   }
   return out;
+}
+
+/** Whole-device CPU, 0–100. Idle is the only non-busy state, so iowait counts as used, matching dumpsys TOTAL. */
+export function deviceCpuPercentFromProc(prevText: string | null, currText: string): number | null {
+  if (!prevText || !currText.trim()) return null;
+  const prev = parseProcStat(prevText).cpu;
+  const curr = parseProcStat(currText).cpu;
+  if (!prev || !curr) return null;
+  const deltaTotal = curr.total - prev.total;
+  const deltaIdle = curr.idle - prev.idle;
+  if (deltaTotal <= 0) return null;
+  return round(Math.max(0, Math.min(100, (1 - deltaIdle / deltaTotal) * 100)), 1);
+}
+
+/** utime+stime for each `STAT:` line or raw `/proc/<pid>/stat` line. Keys are pid strings. */
+export function parseAppCpuTicks(text: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const body = line.replace(/^\s*STAT:/, '').trim();
+    const pidMatch = body.match(/^(\d+)\s+\(/);
+    const end = body.lastIndexOf(')');
+    if (!pidMatch || end < 0) continue;
+    const rest = body.slice(end + 1).trim().split(/\s+/);
+    const utime = Number(rest[11]);
+    const stime = Number(rest[12]);
+    if (!Number.isFinite(utime) || !Number.isFinite(stime)) continue;
+    out[pidMatch[1]] = utime + stime;
+  }
+  return out;
+}
+
+/**
+ * App CPU as a share of one core over the elapsed wall time. 100 means one core was full.
+ * Several cores can push it past 100. Ticks are jiffies (CLK_TCK). A pid that appears for the
+ * first time, or whose counter went backwards, does not add its lifetime total.
+ */
+export function appCpuPercentFromTicks(
+  prev: Record<string, number> | null,
+  curr: Record<string, number>,
+  elapsedMs: number | null,
+  clkTck: number | null
+): number | null {
+  if (!prev || elapsedMs == null || elapsedMs < 50) return null;
+  const hz = clkTck != null && clkTck > 0 ? clkTck : 100;
+  let delta = 0;
+  let matched = false;
+  for (const [pid, ticks] of Object.entries(curr)) {
+    const before = prev[pid];
+    if (before == null || !Number.isFinite(ticks)) continue;
+    matched = true;
+    if (ticks >= before) delta += ticks - before;
+  }
+  if (!matched) return null;
+  const percent = (delta / hz / (elapsedMs / 1000)) * 100;
+  if (!Number.isFinite(percent)) return null;
+  return round(Math.max(0, percent), 1);
 }
 
 export function perCorePercent(prevText: string | null, currText: string): number[] | null {
@@ -678,13 +748,36 @@ export function perCorePercent(prevText: string | null, currText: string): numbe
 export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample | RejectedAndroidSample {
   const warnings: string[] = [];
   const cpu = parseCpuinfo(raw.cpuinfo, raw.packageName);
+  const procDevice = deviceCpuPercentFromProc(raw.prevProcStat, raw.procStat);
+  const procApp = appCpuPercentFromTicks(
+    raw.prevAppTicks ?? null,
+    parseAppCpuTicks(raw.appStat ?? ''),
+    raw.appElapsedMs ?? null,
+    raw.clkTck ?? null
+  );
+  const appCpuPercent = procApp ?? cpu.appCpuPercent;
+  const deviceCpuPercent = procDevice ?? cpu.deviceCpuPercent;
   const memory = parseMeminfo(raw.meminfo, raw.procMeminfo);
   const gfx = parseGfxinfo(raw.gfxinfo, raw.intervalMs, raw.refreshHz ?? 60);
   const battery = parseBattery(raw.battery);
   const thermal = parseThermal(raw.thermal, battery.tempC);
   const screen = parseResumedScreen(raw.activity, raw.packageName);
   const network = parseNetwork(raw.wifi, raw.telephony);
-  warnings.push(...cpu.warnings, ...memory.warnings, ...gfx.warnings, ...battery.warnings, ...screen.warnings, ...network.warnings);
+  warnings.push(
+    ...cpu.warnings.filter((warning) => {
+      if (procApp != null && warning.includes('had no rows')) return false;
+      if (procDevice != null && warning.includes('no TOTAL row')) return false;
+      return true;
+    }),
+    ...memory.warnings,
+    ...gfx.warnings,
+    ...battery.warnings,
+    ...screen.warnings,
+    ...network.warnings
+  );
+  if (procApp == null && cpu.appCpuPercent == null && raw.appStat != null && raw.prevAppTicks == null) {
+    warnings.push('App CPU is read from /proc and needs one more sample before it can show a rate');
+  }
 
   if (thermal.estimated) {
     warnings.push('Thermal status was estimated from battery temperature because thermalservice did not report a status code');
@@ -709,7 +802,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
   const perCore = perCorePercent(raw.prevProcStat, raw.procStat);
   if (!perCore) warnings.push('Per-core CPU needs two /proc/stat samples; this sample has no delta');
 
-  if (cpu.appCpuPercent === null && memory.appPssMb === null && battery.level === null) {
+  if (appCpuPercent === null && memory.appPssMb === null && battery.level === null) {
     return { ok: false, warnings };
   }
 
@@ -722,10 +815,10 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     cpuPercent: thread.cpuPercent,
   }));
   const energyScore =
-    cpu.appCpuPercent == null || battery.tempC == null
+    appCpuPercent == null || battery.tempC == null
       ? null
       : round(
-          cpu.appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
+          appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
           1
         );
   warnings.push('energyScore is estimated from CPU, radio bytes, and temperature. Android did not attribute coulomb drain to the app.');
@@ -738,8 +831,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     threadSamples,
     memoryByComponent,
     point: {
-      appCpuPercent: cpu.appCpuPercent,
-      deviceCpuPercent: cpu.deviceCpuPercent,
+      appCpuPercent,
+      deviceCpuPercent,
       threads: raw.threadCount,
       perCoreCpuPercent: perCore,
       appMemoryMb: memory.appPssMb,
