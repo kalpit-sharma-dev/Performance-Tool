@@ -51,7 +51,9 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             <BatteryCharging className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {latest?.batteryPercent == null ? 'N/A' : `${latest.batteryPercent.toFixed(1)}%`}
+            {latest?.batteryPercent == null && session.device.batteryLevelPct == null
+              ? 'N/A'
+              : `${(latest?.batteryPercent ?? session.device.batteryLevelPct ?? 0).toFixed(1)}%`}
             <span className="ml-2 text-xs font-normal text-slate-500">
               Health {session.device.batteryHealthPct ?? '—'}%
             </span>
@@ -70,7 +72,7 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             {avgEnergy == null ? 'N/A' : `${avgEnergy.toFixed(0)} pts`} <span className="text-xs font-normal text-slate-500">avg</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Peak {peakEnergy == null ? 'N/A' : `${peakEnergy.toFixed(0)} pts`} · Attribution: {session.device.capabilities.batteryDrainApp}
+            Peak {peakEnergy == null ? 'N/A' : `${peakEnergy.toFixed(0)} pts`} · App mAh {latest?.appBatteryMah == null ? 'N/A' : latest.appBatteryMah.toFixed(2)} · {session.device.capabilities.batteryDrainApp}
           </p>
         </div>
 

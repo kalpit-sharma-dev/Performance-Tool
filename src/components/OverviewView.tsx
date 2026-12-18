@@ -35,6 +35,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
   const totalJanks = metrics.reduce((sum, m) => sum + m.renderJanks, 0);
 
   const leak = detectMemoryLeak(metrics);
+  const viewCount = [...metrics].reverse().find((point) => point.viewCount != null)?.viewCount ?? null;
   const perfScore = computeAppPerformanceScore(session, scoreWeights);
   const sdkStatuses = evaluateSdkBudgets(session.sdks);
   const incident = correlateIncidentTimeline(metrics, session.apis, session.logs, session.marks);
@@ -107,7 +108,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <span className="text-xs font-mono tabular-nums text-slate-500">avg · peak {peakCpu}%</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Cold {session.application.coldStartMs}ms · Warm {session.application.warmStartMs}ms · Hot {session.application.hotStartMs}ms
+            Cold {session.application.coldStartMs == null ? 'N/A' : `${session.application.coldStartMs}ms`} · Warm {session.application.warmStartMs == null ? 'N/A' : `${session.application.warmStartMs}ms`} · Hot {session.application.hotStartMs == null ? 'N/A' : `${session.application.hotStartMs}ms`}
           </p>
         </div>
 
@@ -126,7 +127,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             {leak.slopeMbPerMin === 0 && leak.evidence.some((line) => line.includes('withheld'))
               ? 'Slope withheld on a short window'
               : `Slope ${leak.slopeMbPerMin >= 0 ? '+' : ''}${leak.slopeMbPerMin} MB/min`}
-            {' · object counts not collected'}
+            {viewCount == null ? ' · view count not in meminfo' : ` · ${viewCount} views`}
           </p>
         </div>
 
@@ -140,7 +141,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <span className="text-xs font-mono tabular-nums text-slate-500">{totalJanks} total janks</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            API P95 {apiPercentiles.p95} ms · {session.crashes.length} Crash/ANR
+            Frame P95 {latest?.frameP95Ms == null ? 'N/A' : `${latest.frameP95Ms}ms`} · API P95 {session.apis.length === 0 ? 'N/A' : `${apiPercentiles.p95} ms`} · {session.crashes.length} Crash/ANR
           </p>
         </div>
 

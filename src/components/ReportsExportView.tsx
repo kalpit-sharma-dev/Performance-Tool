@@ -267,7 +267,7 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 text-xs">
             <div>
               <div className="text-slate-500">Cold Start</div>
-              <div className="font-mono font-bold text-slate-900">{session.application.coldStartMs} ms</div>
+              <div className="font-mono font-bold text-slate-900">{session.application.coldStartMs == null ? 'N/A' : `${session.application.coldStartMs} ms`}</div>
             </div>
             <div>
               <div className="text-slate-500">Memory Leak Check</div>

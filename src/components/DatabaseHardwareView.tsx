@@ -37,10 +37,12 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             <Database className="h-4 w-4 text-blue-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {summary ? `${summary.databaseSizeMb.toFixed(1)} MB` : 'N/A'}
+            {summary?.databaseSizeMb == null ? 'N/A' : `${summary.databaseSizeMb.toFixed(1)} MB`}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            {summary ? `App total ${summary.appStorageUsedMb} MB (+${summary.appStorageGrowthMb} MB growth)` : 'Storage was not collected for this session'}
+            {summary?.appStorageUsedMb == null
+              ? 'App storage size was not reported. File bytes below come from /proc/<pid>/io when an Android profile is running.'
+              : `App total ${summary.appStorageUsedMb} MB (+${summary.appStorageGrowthMb ?? 0} MB growth)`}
           </p>
         </div>
 
@@ -54,7 +56,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             {queries.length === 0
-              ? 'No database queries in this session'
+              ? 'SQLite statements are captured only when the app posts them. adb cannot see SQL.'
               : `Avg ${queryStats.avgDurationMs} ms · P95 ${queryStats.p95DurationMs} ms (${queryStats.totalOps} ops)`}
           </p>
         </div>
@@ -80,7 +82,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             <Radio className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {summary ? `${summary.cacheHitRatioPct.toFixed(1)}%` : 'N/A'}
+            {summary?.cacheHitRatioPct == null ? 'N/A' : `${summary.cacheHitRatioPct.toFixed(1)}%`}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             {summary ? `Low storage event: ${summary.lowStorageWarning ? 'Triggered' : 'None'}` : 'Cache stats were not collected'}
@@ -170,7 +172,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
         </div>
 
         {hardware.length === 0 ? (
-          <p className="py-8 text-center text-xs text-slate-500">No authorized hardware or sensor interactions recorded in this session.</p>
+          <p className="py-8 text-center text-xs text-slate-500">No sensor timings in this session. GPS, camera, and biometric durations are recorded when the app posts them. The host cannot read those payloads from adb.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">

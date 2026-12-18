@@ -2,6 +2,16 @@ import { execFile } from 'node:child_process';
 import { evaluatePointAlerts, sanitizeTelemetryText } from '../analytics';
 import type { DeviceInfo, LogEntry, SessionData, TelemetrySettings } from '../types';
 import {
+  crashFromEvent,
+  parseBatteryMah,
+  parseDeviceEvents,
+  parseProcIo,
+  parseRefreshHz,
+  screensFromMetrics,
+  storageFromIo,
+} from './androidEvents';
+import { resolveAdb, resolveHostTool } from './hostTools';
+import {
   parseAdbDevices,
   parseAndroidSample,
   parseCpuCoreCount,
@@ -34,6 +44,11 @@ interface ActiveJob {
   prevProcStat: string | null;
   prevNetRx: number | null;
   prevNetTx: number | null;
+  prevReadBytes: number | null;
+  prevWriteBytes: number | null;
+  prevReadOps: number | null;
+  prevWriteOps: number | null;
+  samplesTaken: number;
   warned: Set<string>;
   seenLogs: Set<string>;
   timer: ReturnType<typeof setInterval> | null;
@@ -88,7 +103,7 @@ function requireStore(): ProfileStore {
 }
 
 function adbBin(): string {
-  return process.env.ADB_PATH || 'adb';
+  return resolveAdb();
 }
 
 export function execCommand(
@@ -101,12 +116,13 @@ export function execCommand(
     execFile(
       command,
       args,
-      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, encoding: encoding === 'buffer' ? 'buffer' : 'utf8' },
+      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, encoding: encoding === 'buffer' ? 'buffer' : 'utf8', windowsHide: true },
       (error, stdout, stderr) => {
         const code = (error as NodeJS.ErrnoException | null)?.code;
+        const text = encoding === 'buffer' ? (stdout ?? Buffer.alloc(0)) : String(stdout ?? '').replace(/\r/g, '');
         resolve({
-          stdout: stdout ?? (encoding === 'buffer' ? Buffer.alloc(0) : ''),
-          stderr: String(stderr ?? error?.message ?? ''),
+          stdout: text,
+          stderr: String(stderr ?? error?.message ?? '').replace(/\r/g, ''),
           code: error ? 1 : 0,
           missing: code === 'ENOENT',
         });
@@ -168,25 +184,41 @@ export async function scanHostDevices(): Promise<{
     }
   }
 
-  const iosIds = await execCommand('idevice_id', ['-l'], 4000);
+  const iosBin = resolveHostTool('idevice_id');
+  const iosInfoBin = resolveHostTool('ideviceinfo');
+  const iosIds = await execCommand(iosBin, ['-l'], 4000);
   const iosOk = !iosIds.missing && iosIds.code === 0;
   if (iosIds.missing) {
-    notes.push('idevice_id was not found. iOS discovery needs libimobiledevice, or Xcode devicectl on macOS.');
+    notes.push('idevice_id was not found. Install libimobiledevice, or on macOS use Xcode devicectl.');
   } else if (iosIds.code !== 0) {
     notes.push(`idevice_id failed: ${iosIds.stderr.trim() || 'unknown error'}`);
   } else {
     for (const udid of parseIosDeviceList(String(iosIds.stdout))) {
-      const info = await execCommand('ideviceinfo', ['-u', udid], 6000);
-      const battery = await execCommand('ideviceinfo', ['-u', udid, '-q', 'com.apple.mobile.battery'], 6000);
+      const info = await execCommand(iosInfoBin, ['-u', udid], 6000);
+      const battery = await execCommand(iosInfoBin, ['-u', udid, '-q', 'com.apple.mobile.battery'], 6000);
       if (info.code !== 0) {
         notes.push(`${udid}: ideviceinfo failed`);
         continue;
       }
-      devices.push(deviceFromIosInfo(parseKeyValueDump(String(info.stdout)), parseKeyValueDump(String(battery.stdout))));
+      const device = deviceFromIosInfo(parseKeyValueDump(String(info.stdout)), parseKeyValueDump(String(battery.stdout)));
+      const level = iosBatteryPercent(parseKeyValueDump(String(battery.stdout)));
+      if (level != null) device.batteryLevelPct = level;
+      devices.push(device);
     }
   }
 
-  return { devices, tools: { adb: adbOk, ios: iosOk }, notes };
+  if (devices.every((device) => device.osName !== 'iOS') && process.platform === 'darwin') {
+    const listed = await execCommand('xcrun', ['devicectl', 'list', 'devices'], 8000);
+    if (!listed.missing && listed.code === 0) {
+      for (const row of parseDevicectlList(String(listed.stdout))) {
+        if (devices.some((device) => device.deviceId === row.udid)) continue;
+        devices.push(deviceFromIosInfo({ UniqueDeviceID: row.udid, DeviceName: row.name, ProductVersion: row.version }, {}));
+        notes.push(`${row.name || row.udid} was listed by devicectl. Battery and syslog need libimobiledevice. Process CPU, memory, and FPS stay uncollected without Instruments.`);
+      }
+    }
+  }
+
+  return { devices, tools: { adb: adbOk, ios: iosOk || devices.some((device) => device.osName === 'iOS') }, notes };
 }
 
 async function readAndroidDevice(serial: string, fallbackModel: string | null, usb: boolean): Promise<DeviceInfo> {
@@ -243,7 +275,7 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
       batteryDrainApp: 'estimated',
       thermalState: 'available',
       frameJank: 'available',
-      anrDiagnostics: 'restricted',
+      anrDiagnostics: 'available',
       networkSpeed: 'available',
     },
   };
@@ -307,9 +339,9 @@ function blankSession(input: {
       version: input.version || 'unknown',
       buildNumber: input.version || 'unknown',
       pid: input.pid,
-      coldStartMs: 0,
-      warmStartMs: 0,
-      hotStartMs: 0,
+      coldStartMs: null,
+      warmStartMs: null,
+      hotStartMs: null,
       hashUserId: 'not-collected',
     },
     metrics: [],
@@ -408,6 +440,10 @@ async function readAndroidSample(
       '  tx=$(cat /proc/uid_stat/$uid/tcp_snd)',
       'fi',
       'echo "NETBYTES:${rx}:${tx}"',
+      'echo ---DISPLAY---',
+      'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
+      'echo ---PROCIO---',
+      'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
     ].join('\n')
   );
   const sections = splitMarkedSections(`\n${blob}`);
@@ -434,6 +470,8 @@ async function readAndroidSample(
     telephony: sections.TELEPHONY ?? '',
     threadCount: Number.isFinite(threads) && threads > 0 ? threads : null,
     pid: Number.isFinite(pid) && pid > 0 ? pid : null,
+    refreshHz: parseRefreshHz(sections.DISPLAY ?? '') ?? undefined,
+    procIo: sections.PROCIO ?? '',
     netRxBytes: net ? Number(net[1]) : null,
     netTxBytes: net ? Number(net[2]) : null,
     prevNetRxBytes: prev.rx,
@@ -466,7 +504,14 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   if (parsed.pid && session.application.pid !== parsed.pid) session.application.pid = parsed.pid;
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
+  applyProcIo(job, session, raw.procIo ?? '');
+  if (job.samplesTaken % 5 === 0) {
+    const mah = await readAppBatteryMah(serial, job.packageName);
+    if (mah != null) point.appBatteryMah = mah;
+  }
+  job.samplesTaken += 1;
   noteScreen(session, parsed.screen, offsetMs);
+  session.screens = screensFromMetrics(session.metrics);
   const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
   const freshAlerts = evaluatePointAlerts(point, baseline, requireStore().readSettings().thresholds).filter(
     (alert) => !session.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
@@ -477,20 +522,65 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   await appendLogcat(job, session, serial, offsetMs);
 }
 
+function applyProcIo(job: ActiveJob, session: SessionData, text: string): void {
+  const current = parseProcIo(text);
+  const previous = {
+    readBytes: job.prevReadBytes,
+    writeBytes: job.prevWriteBytes,
+    readOps: job.prevReadOps,
+    writeOps: job.prevWriteOps,
+  };
+  const summary = storageFromIo(job.samplesTaken === 0 ? null : previous, current, session.storageSummary);
+  if (summary) session.storageSummary = summary;
+  job.prevReadBytes = current.readBytes;
+  job.prevWriteBytes = current.writeBytes;
+  job.prevReadOps = current.readOps;
+  job.prevWriteOps = current.writeOps;
+}
+
+async function readAppBatteryMah(serial: string, packageName: string): Promise<number | null> {
+  const result = await execCommand(
+    adbBin(),
+    ['-s', serial, 'shell', 'dumpsys', 'batterystats', packageName],
+    2500
+  );
+  if (result.missing || result.code !== 0) return null;
+  return parseBatteryMah(String(result.stdout));
+}
+
 async function appendLogcat(job: ActiveJob, session: SessionData, serial: string, offsetMs: number): Promise<void> {
-  const result = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '30', '-v', 'threadtime', '*:W'], 5000);
-  if (result.missing || result.code !== 0) {
+  const main = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '80', '-v', 'threadtime', '*:W'], 5000);
+  const crash = await execCommand(adbBin(), ['-s', serial, 'logcat', '-b', 'crash', '-d', '-t', '80', '-v', 'threadtime'], 5000);
+  const events = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '40', '-v', 'threadtime', 'ActivityTaskManager:I', '*:S'], 5000);
+  const chunks = [main, crash, events].filter((result) => !result.missing && String(result.stdout).trim());
+  if (chunks.length === 0) {
     rememberWarnings(job, session, ['logcat could not be read'], offsetMs);
     return;
   }
-  for (const line of String(result.stdout).split(/\r?\n/)) {
+  const text = chunks.map((result) => String(result.stdout)).join('\n');
+  for (const line of text.split(/\n/)) {
     if (!line.includes(job.packageName)) continue;
     const levelToken = line.match(/\s([WEF])\s/)?.[1];
-    const level = levelToken === 'E' ? 'ERROR' : levelToken === 'F' ? 'FATAL' : 'WARN';
+    const level = levelToken === 'F' ? 'FATAL' : levelToken === 'E' ? 'ERROR' : levelToken === 'W' ? 'WARN' : 'INFO';
     const message = line.slice(0, 500);
     if (job.seenLogs.has(message)) continue;
     job.seenLogs.add(message);
-    pushLog(session, level, 'logcat', message, offsetMs);
+    if (level !== 'INFO') pushLog(session, level, 'logcat', message, offsetMs);
+  }
+  for (const event of parseDeviceEvents(text, job.packageName)) {
+    if (job.seenLogs.has(event.dedupeKey)) continue;
+    job.seenLogs.add(event.dedupeKey);
+    if (event.kind === 'startup' && event.startupMs != null) {
+      if (session.application.coldStartMs == null) session.application.coldStartMs = event.startupMs;
+      else session.application.warmStartMs = event.startupMs;
+      const latest = session.metrics.at(-1);
+      if (latest && (!event.screen || latest.activeScreen === event.screen)) latest.screenLoadMs = event.startupMs;
+      session.screens = screensFromMetrics(session.metrics);
+      pushLog(session, 'INFO', 'ActivityTaskManager', event.stack, offsetMs);
+      continue;
+    }
+    session.crashes = [crashFromEvent(event, offsetMs, session), ...session.crashes].slice(0, 40);
+    pushLog(session, event.kind === 'anr' ? 'ERROR' : 'FATAL', event.kind === 'anr' ? 'ANR' : 'Crash', event.title, offsetMs);
   }
 }
 
@@ -509,6 +599,7 @@ async function appendReplaySample(job: ActiveJob, session: SessionData): Promise
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
   noteScreen(session, parsed.screen, offsetMs);
+  session.screens = screensFromMetrics(session.metrics);
   const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
   const freshAlerts = evaluatePointAlerts(point, baseline, requireStore().readSettings().thresholds).filter(
     (alert) => !session.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
@@ -556,13 +647,40 @@ async function tick(sessionId: string): Promise<void> {
   }
 }
 
+function parseDevicectlList(text: string): Array<{ udid: string; name: string; version: string }> {
+  const rows: Array<{ udid: string; name: string; version: string }> = [];
+  for (const line of text.split('\n')) {
+    const udid = line.match(/\b([0-9A-Fa-f]{8}-[0-9A-Fa-f-]{8,})\b/)?.[1];
+    if (!udid || rows.some((row) => row.udid === udid)) continue;
+    const name = line.match(/\b(iPhone|iPad|iPod)[^|]*/)?.[0]?.trim() ?? '';
+    const version = line.match(/\b(\d+\.\d+(?:\.\d+)?)\b/)?.[1] ?? '';
+    rows.push({ udid, name, version });
+  }
+  return rows;
+}
+
 async function appendIosNote(job: ActiveJob, session: SessionData): Promise<void> {
-  const offsetMs = session.metrics.at(-1)?.offsetMs ?? 0;
+  const offsetMs = (session.metrics.at(-1)?.offsetMs ?? 0) + session.samplingIntervalMs;
   if (!job.serial) return;
-  const battery = await execCommand('ideviceinfo', ['-u', job.serial, '-q', 'com.apple.mobile.battery'], 5000);
+  const infoBin = resolveHostTool('ideviceinfo');
+  const battery = await execCommand(infoBin, ['-u', job.serial, '-q', 'com.apple.mobile.battery'], 5000);
   const level = battery.code === 0 ? iosBatteryPercent(parseKeyValueDump(String(battery.stdout))) : null;
+  if (level != null) session.device.batteryLevelPct = level;
   const message = level === null ? IOS_COLLECTION_LIMIT : `${IOS_COLLECTION_LIMIT} Battery level read from the device: ${level}%.`;
   rememberWarnings(job, session, [message], offsetMs);
+  const syslog = await execCommand(resolveHostTool('idevicesyslog'), ['-u', job.serial], 1500);
+  const lines = String(syslog.stdout)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && (job.packageName === 'unknown' || line.includes(job.packageName)))
+    .slice(-20);
+  for (const line of lines) {
+    const messageLine = line.slice(0, 500);
+    if (job.seenLogs.has(messageLine)) continue;
+    job.seenLogs.add(messageLine);
+    const levelName = /error|fatal|crash/i.test(messageLine) ? 'ERROR' : 'INFO';
+    pushLog(session, levelName, 'idevicesyslog', messageLine, offsetMs);
+  }
 }
 
 async function pauseOtherJobs(exceptId: string): Promise<void> {
@@ -642,6 +760,11 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     prevProcStat: null,
     prevNetRx: null,
     prevNetTx: null,
+    prevReadBytes: null,
+    prevWriteBytes: null,
+    prevReadOps: null,
+    prevWriteOps: null,
+    samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
     timer: null,
@@ -691,6 +814,11 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     prevProcStat: null,
     prevNetRx: null,
     prevNetTx: null,
+    prevReadBytes: null,
+    prevWriteBytes: null,
+    prevReadOps: null,
+    prevWriteOps: null,
+    samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
     timer: null,
@@ -762,6 +890,11 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     prevProcStat: null,
     prevNetRx: null,
     prevNetTx: null,
+    prevReadBytes: null,
+    prevWriteBytes: null,
+    prevReadOps: null,
+    prevWriteOps: null,
+    samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
     timer: null,
@@ -808,6 +941,11 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
       prevProcStat: null,
       prevNetRx: null,
       prevNetTx: null,
+    prevReadBytes: null,
+    prevWriteBytes: null,
+    prevReadOps: null,
+    prevWriteOps: null,
+    samplesTaken: 0,
       warned: new Set(),
       seenLogs: new Set(existing.logs.map((log) => log.message)),
       timer: null,

@@ -51,7 +51,7 @@ function buildHeapSnapshots(metrics: SessionData['metrics']): HeapSnapshot[] {
       pssMb: first.appMemoryMb,
       dalvikMb: first.dalvikMemoryMb,
       nativeMb: first.nativeMemoryMb,
-      retainedObjects: null,
+      retainedObjects: first.viewCount ?? null,
     },
     {
       id: 'SNAP_MID',
@@ -60,7 +60,7 @@ function buildHeapSnapshots(metrics: SessionData['metrics']): HeapSnapshot[] {
       pssMb: mid.appMemoryMb,
       dalvikMb: mid.dalvikMemoryMb,
       nativeMb: mid.nativeMemoryMb,
-      retainedObjects: null,
+      retainedObjects: mid.viewCount ?? null,
     },
   ];
 }
@@ -82,7 +82,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
         pssMb: latest.appMemoryMb,
         dalvikMb: latest.dalvikMemoryMb,
         nativeMb: latest.nativeMemoryMb,
-        retainedObjects: null,
+        retainedObjects: latest.viewCount ?? null,
       },
     ]);
   };

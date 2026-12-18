@@ -140,6 +140,10 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   }
 
   const lastPoint = points[points.length - 1];
+  const viewCount = [...points].reverse().find((point) => point.viewCount != null)?.viewCount ?? null;
+  if (viewCount != null) {
+    evidence.push(`meminfo reported ${viewCount} View instances on the latest sample. That is a live object count, not a heap-dump retained set.`);
+  }
   const suspectComponent =
     (lastPoint.nativeMemoryMb ?? 0) > (lastPoint.dalvikMemoryMb ?? 0)
       ? 'Latest sample: native heap is larger than the Java heap'
@@ -154,7 +158,7 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
     netGrowthMb,
     growthPercent,
     slopeMbPerMin,
-    retainedObjectsCount: 0,
+    retainedObjectsCount: viewCount ?? 0,
     suspectComponent: suspected ? suspectComponent : 'Nominal memory lifecycle',
     evidence,
   };
@@ -362,7 +366,7 @@ export function correlateIncidentTimeline(
     steps.push({
       offsetMs: worstRender.offsetMs,
       timeLabel: formatOffsetTime(worstRender.offsetMs),
-      event: `UI rendering stalled: ${worstRender.fps.toFixed(0)} FPS, ${worstRender.renderJanks} janks (Animations ${worstRender.animationsMs.toFixed(0)} ms)`,
+      event: `UI rendering stalled: ${worstRender.fps.toFixed(0)} FPS, ${worstRender.renderJanks} janks (Animations ${worstRender.animationsMs == null ? 'UNAVAIL' : `${worstRender.animationsMs.toFixed(0)} ms`})`,
       category: 'render',
     });
   }
@@ -444,7 +448,9 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
     metrics: [
       buildRow('Avg App CPU', '%', baseCpu, currCpu, false),
       buildRow('Avg App Memory (PSS)', 'MB', baseMem, currMem, false),
-      buildRow('Cold App Launch', 'ms', baseline.application.coldStartMs, current.application.coldStartMs, false),
+      ...(baseline.application.coldStartMs != null && current.application.coldStartMs != null
+        ? [buildRow('Cold App Launch', 'ms', baseline.application.coldStartMs, current.application.coldStartMs, false)]
+        : []),
       buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true),
       buildRow('Total Render Janks', 'frames', baseJank, currJank, false),
       buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false),

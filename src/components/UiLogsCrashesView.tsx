@@ -69,16 +69,16 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
             <tbody className="divide-y divide-slate-100">
               {session.screens.map((scr) => {
                 const status =
-                  scr.p95LoadMs > 3000 || scr.avgFps < 30
+                  (scr.p95LoadMs != null && scr.p95LoadMs > 3000) || scr.avgFps < 30
                     ? 'Critical'
-                    : scr.p95LoadMs > 1500 || scr.avgFps < 50
+                    : (scr.p95LoadMs != null && scr.p95LoadMs > 1500) || scr.avgFps < 50
                       ? 'Warning'
                       : 'Good';
                 return (
                   <tr key={scr.screenName} className="hover:bg-slate-50">
                     <td className="py-2.5 pr-4 font-medium text-slate-900">{scr.screenName}</td>
-                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgLoadMs} ms</td>
-                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-900 font-semibold">{scr.p95LoadMs} ms</td>
+                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgLoadMs == null ? 'N/A' : `${scr.avgLoadMs} ms`}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-900 font-semibold">{scr.p95LoadMs == null ? 'N/A' : `${scr.p95LoadMs} ms`}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgFps.toFixed(1)}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.jankCount}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-500">
@@ -245,7 +245,7 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
                   </div>
 
                   <div className="font-mono tabular-nums text-[11px] text-slate-600">
-                    Screen: {crash.lastScreen} · Thread: {crash.threadName} · CPU: {crash.cpuAtCrash}% · RAM: {crash.ramAtCrashMb} MB · Net: {crash.networkState}
+                    Screen: {crash.lastScreen} · Thread: {crash.threadName} · CPU: {crash.cpuAtCrash == null ? 'N/A' : `${crash.cpuAtCrash}%`} · RAM: {crash.ramAtCrashMb == null ? 'N/A' : `${crash.ramAtCrashMb} MB`} · Net: {crash.networkState}
                   </div>
 
                   <div className="text-[11px] font-mono text-slate-600">

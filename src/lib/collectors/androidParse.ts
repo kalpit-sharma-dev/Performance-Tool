@@ -1,4 +1,5 @@
 import type { MemoryComponentSlice, MetricPoint, NetworkType, ThermalState, ThreadCpuSample } from '../types';
+import { parseFrameHistogram, type FrameHistogram } from './androidEvents';
 
 type ChargingState = MetricPoint['chargingState'];
 
@@ -24,6 +25,8 @@ export interface AndroidRawSample {
   prevNetTxBytes: number | null;
   pid: number | null;
   refreshHz?: number;
+  procIo?: string;
+  batteryStats?: string;
 }
 
 export interface ParsedAndroidSample {
@@ -196,8 +199,10 @@ export function parseMeminfo(text: string, procMeminfo: string): {
   heapUsedMb: number | null;
   heapAllocatedMb: number | null;
   deviceUsedMb: number | null;
-  gcCount: number;
-  gcPauseMs: number;
+  gcCount: number | null;
+  gcPauseMs: number | null;
+  viewCount: number | null;
+  activityCount: number | null;
   warnings: string[];
 } {
   const warnings: string[] = [];
@@ -246,6 +251,8 @@ export function parseMeminfo(text: string, procMeminfo: string): {
 
   const gcCountMatch = text.match(/GC count:\s+(\d+)/i);
   const gcPauseMatch = text.match(/GC pause(?: total)?:\s+([\d.]+)/i);
+  const objects = text.match(/^\s*Views:\s+(\d+)/m);
+  const activities = text.match(/^\s*Activities:\s+(\d+)/m);
 
   return {
     appPssMb: appPssKb === null ? null : kbToMb(appPssKb),
@@ -254,8 +261,10 @@ export function parseMeminfo(text: string, procMeminfo: string): {
     heapUsedMb: heapUsedKb === null ? null : kbToMb(heapUsedKb),
     heapAllocatedMb: heapAllocatedKb === null ? null : kbToMb(heapAllocatedKb),
     deviceUsedMb,
-    gcCount: gcCountMatch ? Number(gcCountMatch[1]) : 0,
-    gcPauseMs: gcPauseMatch ? round(Number(gcPauseMatch[1]), 1) : 0,
+    gcCount: gcCountMatch ? Number(gcCountMatch[1]) : null,
+    gcPauseMs: gcPauseMatch ? round(Number(gcPauseMatch[1]), 1) : null,
+    viewCount: objects ? Number(objects[1]) : null,
+    activityCount: activities ? Number(activities[1]) : null,
     warnings,
   };
 }
@@ -323,10 +332,11 @@ export function parseGfxinfo(
   fps: number | null;
   renderJanks: number | null;
   framesRendered: number | null;
-  layoutMeasureMs: number;
-  drawTimeMs: number;
-  inputEventsMs: number;
-  animationsMs: number;
+  layoutMeasureMs: number | null;
+  drawTimeMs: number | null;
+  inputEventsMs: number | null;
+  animationsMs: number | null;
+  histogram: FrameHistogram;
   warnings: string[];
 } {
   const warnings: string[] = [];
@@ -335,10 +345,11 @@ export function parseGfxinfo(
       fps: null,
       renderJanks: null,
       framesRendered: null,
-      layoutMeasureMs: 0,
-      drawTimeMs: 0,
-      inputEventsMs: 0,
-      animationsMs: 0,
+      layoutMeasureMs: null,
+      drawTimeMs: null,
+      inputEventsMs: null,
+      animationsMs: null,
+      histogram: parseFrameHistogram(text),
       warnings: ['dumpsys gfxinfo was empty'],
     };
   }
@@ -381,9 +392,9 @@ export function parseGfxinfo(
     if (drawStart > 0 && syncQueued >= drawStart) draws.push((syncQueued - drawStart) / 1e6);
   }
 
-  const avg = (values: number[]) => (values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 2) : 0);
+  const avg = (values: number[]) => (values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 2) : null);
   if (!profile.trim()) {
-    warnings.push('gfxinfo PROFILEDATA rows were missing; layout, draw, input, and animation times are 0 because they were not collected');
+    warnings.push('gfxinfo PROFILEDATA rows were missing, so layout, draw, input, and animation times were not collected');
   }
 
   const deadlineMs = 1000 / Math.max(1, refreshHz);
@@ -397,6 +408,7 @@ export function parseGfxinfo(
     drawTimeMs: avg(draws),
     inputEventsMs: avg(inputs),
     animationsMs: avg(anims),
+    histogram: parseFrameHistogram(text),
     warnings,
   };
 }
@@ -586,6 +598,11 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       drawTimeMs: gfx.drawTimeMs,
       inputEventsMs: gfx.inputEventsMs,
       animationsMs: gfx.animationsMs,
+      ...gfx.histogram,
+      framesRendered: gfx.framesRendered,
+      viewCount: memory.viewCount,
+      activityCount: memory.activityCount,
+      refreshHz: raw.refreshHz ?? null,
       networkUploadKb: uploadKb,
       networkDownloadKb: downloadKb,
       energyScore,
@@ -602,7 +619,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
 
 export function splitMarkedSections(blob: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const parts = blob.split(/\n---([A-Z0-9_]+)---\n/);
+  const parts = blob.replace(/\r/g, '').split(/\n---([A-Z0-9_]+)---\n/);
   for (let index = 1; index < parts.length; index += 2) {
     out[parts[index]] = parts[index + 1] ?? '';
   }

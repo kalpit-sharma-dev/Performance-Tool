@@ -86,19 +86,23 @@ A live Android profile, and the sample replay, measure the signals below. Pages 
 | Network type and link speed | Wi-Fi from `dumpsys wifi`, or cellular type from `dumpsys telephony.registry` | Same parser | Uncollected |
 | Upload and download | UID byte counters. Needs two samples before a rate exists. | Same parser | Uncollected |
 | Foreground screen | Resumed activity | Recorded activity names | Uncollected |
-| Logs | `logcat` warning and error lines for the package. Tokens, passwords, and card numbers are masked. | Lines from the capture | Uncollected |
+| Logs | `logcat` warning, error, and crash-buffer lines for the package. Tokens, passwords, and card numbers are masked. | Lines from the capture | `idevicesyslog` lines for the bundle id when libimobiledevice is installed |
+| ANR and fatal crashes | `logcat` `ANR in <package>`, `Input dispatching timed out`, and `FATAL EXCEPTION` with the following stack lines. They are stored as crash records, not invented when the buffer is quiet. | Not in the sample capture | Uncollected |
+| Frame-time percentiles | `gfxinfo` 50th, 90th, 95th, and 99th percentile, plus missed vsync, slow UI thread, slow bitmap uploads, and slow draw commands when those lines are present | Same parser | Uncollected |
+| Activity display time | `ActivityTaskManager: Displayed` from logcat. The first time is cold start. A later time is warm start. Hot start stays empty until a log says so. | Not in the sample capture | Uncollected |
+| View and Activity counts | `dumpsys meminfo` `Views` and `Activities` | Same parser | Uncollected |
+| App file I/O | `/proc/<pid>/io` read and write byte deltas | Not in the sample capture | Uncollected |
+| App battery mAh | `dumpsys batterystats <package>` estimated UID mAh, sampled about every fifth interval so the dump does not stall FPS | Not in the sample capture | Battery percent when libimobiledevice can read it |
 | Screenshot | `screencap` on demand | Not part of the replay | Uncollected |
 | System trace file | `perfetto` on demand, saved under the session `attachments/` folder. Open the `.pftrace` in the Perfetto UI. | Not part of the replay | Uncollected |
 | Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain. | Same estimate | Uncollected |
 
-These dashboard areas exist, and recorded example sessions populate them, but a device profile does not collect them:
+These dashboard areas exist, and recorded example sessions populate them, but a USB profile only fills them when the phone or the app actually reports the data:
 
-- Method hotspots and the in-app flame graph. `dumpsys cpuinfo` has thread CPU, not symbol stacks. Capture a Perfetto file for call stacks. The Perfetto page on older demo sessions is an illustration.
-- SQLite / Room query lists, file I/O totals, and sensor timings on **Database & Hardware**.
+- Method hotspots and the in-app flame graph. `dumpsys cpuinfo` has thread CPU, not symbol stacks. Capture a Perfetto file for call stacks. The Perfetto page button builds an illustration and labels it as one.
+- SQLite statement lists and sensor timings. File-byte totals come from `/proc/<pid>/io`. SQL, GPS, and biometric durations are posted by the app. The host cannot see them through adb.
 - User journeys and distributed spans on **Traces & Journeys**.
-- Crash and ANR records beyond warning and error log lines. ANR diagnostics stay restricted.
-- Cold, warm, and hot start durations as measured timings.
-- App-level battery coulomb drain.
+- Hot start, when logcat never distinguishes it from a warm display.
 
 An app can post its own samples to `POST /api/ingest` with `appCpuPercent`, `appMemoryMb`, and `fps` on the first point. Missing fields are not invented. That path is for an agent inside the app. It does not replace the adb collector.
 
@@ -106,7 +110,7 @@ Sampling modes ask for 2s, 1s, or 250ms. A full `dumpsys` round trip is often sl
 
 ## Profile an Android phone
 
-1. Install platform-tools so `adb` is on your `PATH`. If it lives somewhere else, set `ADB_PATH`.
+1. Install platform-tools so `adb` is on your `PATH`, or install Android Studio. The server also looks for `adb` under `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `~/Library/Android/sdk/platform-tools` on macOS, and `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` on Windows. Set `ADB_PATH` when the binary lives somewhere else.
 2. On the phone, enable Developer options and USB debugging. Plug it in and accept the authorization prompt.
 3. Check the connection:
 
@@ -124,9 +128,9 @@ The state must be `device`, not `unauthorized`.
 
 iOS will not give this tool continuous per-process CPU, memory, or FPS unless you capture with Instruments or send a MetricKit payload. The app does not fill those charts with placeholders.
 
-When `idevice_id` and `ideviceinfo` from libimobiledevice are installed, **Refresh devices** lists the phone and a session can record battery level. CPU, memory, FPS, and frame timing stay uncollected and the session log says why.
+When `idevice_id` and `ideviceinfo` from libimobiledevice are installed, **Refresh devices** lists the phone and a session stores the battery percent. `idevicesyslog` lines for the selected bundle id are copied into the session log. CPU, memory, FPS, and frame timing stay uncollected and the session log says why. On Windows the same tools are the `idevice_id.exe` / `ideviceinfo.exe` builds and must be on `PATH`.
 
-On a Mac with Xcode, Instruments (`xctrace`) is still the path for frame and energy traces. This build does not wrap that GUI.
+On a Mac with Xcode, `xcrun devicectl list devices` is used when libimobiledevice is missing, so the phone still appears. Instruments (`xctrace`) remains the path for frame and energy traces. This build does not wrap that GUI and does not invent those samples.
 
 ## Replay and HTTP control
 

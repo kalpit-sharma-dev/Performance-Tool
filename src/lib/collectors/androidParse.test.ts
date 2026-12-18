@@ -8,10 +8,18 @@ import {
   parseCpuThreads,
   parseGetprop,
   perCorePercent,
+  splitMarkedSections,
 } from './androidParse';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
 import { attachProfileStore, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
 import { buildReplaySample, expectedReplayPoint } from './replayCapture';
+
+test('marked adb sections still split when Windows adb returns CRLF', () => {
+  const blob = '\r\n---CPUINFO---\r\ncpu line\r\n---MEMINFO---\r\nmem line\r\n';
+  const sections = splitMarkedSections(blob);
+  assert.equal(sections.CPUINFO.trim(), 'cpu line');
+  assert.equal(sections.MEMINFO.trim(), 'mem line');
+});
 
 test('adb device list keeps unauthorized devices out of the connected set', () => {
   const rows = parseAdbDevices(`List of devices attached
@@ -81,6 +89,10 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.networkUploadKb, expected.networkUploadKb);
     assert.equal(parsed.point.networkDownloadKb, expected.networkDownloadKb);
     assert.equal(parsed.point.networkSpeedMbps, expected.networkSpeedMbps);
+    assert.equal(parsed.point.frameP50Ms, 12);
+    assert.equal(parsed.point.frameP95Ms, 28);
+    assert.equal(parsed.point.viewCount, 86);
+    assert.equal(parsed.point.activityCount, 2);
     assert.equal(parsed.point.networkType, 'Wi-Fi');
     assert.ok(parsed.point.energyScore != null && parsed.point.energyScore > 0);
     assert.ok(parsed.memoryByComponent.some((slice) => slice.component === 'Java Heap' && slice.allocatedMb > 0));
@@ -136,7 +148,8 @@ test('replay profile session stores the parsed first sample', async () => {
     assert.ok((session.threadSamples ?? []).some((thread) => thread.name === 'RenderThread'));
     assert.ok((session.memoryByComponent ?? []).some((slice) => slice.component === 'Graphics'));
     assert.equal(session.lifecycleEvents?.[0]?.event, 'LoginActivity');
-    assert.equal(session.application.coldStartMs, 0);
+    assert.equal(session.application.coldStartMs, null);
+    assert.ok((session.screens ?? []).some((screen) => screen.screenName === 'LoginActivity'));
   } finally {
     await stopProfile(session.sessionId);
   }

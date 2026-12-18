@@ -41,6 +41,8 @@ export interface DeviceInfo {
   connectionMode: 'USB / ADB' | 'Wireless ADB' | 'Apple Instruments / MetricKit' | 'SDK Telemetry';
   connected: boolean;
   batteryHealthPct?: number;
+  /** Latest battery percent read from the device when a full metric sample was not available. */
+  batteryLevelPct?: number;
   batteryCapacityMah?: number;
   uptimeSeconds?: number;
   capabilities: DeviceCapabilityMatrix;
@@ -52,9 +54,9 @@ export interface ApplicationInfo {
   version: string;
   buildNumber: string;
   pid: number;
-  coldStartMs: number;
-  warmStartMs: number;
-  hotStartMs: number;
+  coldStartMs: number | null;
+  warmStartMs: number | null;
+  hotStartMs: number | null;
   hashUserId: string;
   crashFreeSessionsPct?: number;
   crashFreeUsersPct?: number;
@@ -78,10 +80,29 @@ export interface MetricPoint {
   gcPauseMs: number | null;
   fps: number;
   renderJanks: number;
-  layoutMeasureMs: number;
-  drawTimeMs: number;
-  inputEventsMs: number;
-  animationsMs: number;
+  layoutMeasureMs: number | null;
+  drawTimeMs: number | null;
+  inputEventsMs: number | null;
+  animationsMs: number | null;
+  /** gfxinfo frame-time histogram. Absent when the phone did not print percentiles. */
+  frameP50Ms?: number | null;
+  frameP90Ms?: number | null;
+  frameP95Ms?: number | null;
+  frameP99Ms?: number | null;
+  missedVsync?: number | null;
+  slowUiThread?: number | null;
+  slowBitmapUploads?: number | null;
+  slowDrawCommands?: number | null;
+  framesRendered?: number | null;
+  /** ActivityManager "Displayed" time for this sample's screen, when logcat reported one. */
+  screenLoadMs?: number | null;
+  /** dumpsys meminfo Objects / Views. */
+  viewCount?: number | null;
+  /** dumpsys meminfo Objects / Activities. */
+  activityCount?: number | null;
+  /** batterystats estimated mAh for the app UID, when that section was present. */
+  appBatteryMah?: number | null;
+  refreshHz?: number | null;
   networkUploadKb: number | null;
   networkDownloadKb: number | null;
   energyScore: number | null;
@@ -135,8 +156,8 @@ export interface ApiTraceRecord {
 
 export interface ScreenPerfRecord {
   screenName: string;
-  avgLoadMs: number;
-  p95LoadMs: number;
+  avgLoadMs: number | null;
+  p95LoadMs: number | null;
   avgFps: number;
   jankCount: number;
   navCount: number;
@@ -166,8 +187,8 @@ export interface CrashRecord {
   stackTrace: string;
   threadName: string;
   lastScreen: string;
-  cpuAtCrash: number;
-  ramAtCrashMb: number;
+  cpuAtCrash: number | null;
+  ramAtCrashMb: number | null;
   networkState: NetworkType;
   appVersion: string;
   deviceModel: string;
@@ -306,10 +327,10 @@ export interface TelemetrySettings {
 }
 
 export interface StorageSummary {
-  databaseSizeMb: number;
-  appStorageUsedMb: number;
-  appStorageGrowthMb: number;
-  cacheHitRatioPct: number;
+  databaseSizeMb: number | null;
+  appStorageUsedMb: number | null;
+  appStorageGrowthMb: number | null;
+  cacheHitRatioPct: number | null;
   fileReadMb: number;
   fileWriteMb: number;
   readOpsCount: number;
