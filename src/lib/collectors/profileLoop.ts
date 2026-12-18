@@ -14,6 +14,7 @@ import {
 import { parseHttpExchanges, parseOsStateLines } from './httpCalls';
 import { resolveAdb, resolveHostTool } from './hostTools';
 import {
+  parseAndroidOsFacts,
   parseAdbDevices,
   parseAndroidSample,
   parseCpuCoreCount,
@@ -255,6 +256,8 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
       'df -k /data 2>/dev/null || df -k /',
       'echo ---UPTIME---',
       'cat /proc/uptime',
+      'echo ---UNAME---',
+      'uname -r',
     ].join('\n')
   );
   const sections = splitMarkedSections(`\n${blob}`);
@@ -264,6 +267,7 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
   const df = parseDfKilobytes(sections.DF ?? '');
   const freq = parseMaxFreqGhz(sections.FREQ ?? '');
   const uptime = parseUptimeSeconds(sections.UPTIME ?? '');
+  const os = parseAndroidOsFacts(props, sections.UNAME ?? '');
 
   return {
     deviceId: safeSerial,
@@ -273,6 +277,9 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
     osVersion: props['ro.build.version.release'] || 'unknown',
     buildNumber: props['ro.build.display.id'] || props['ro.build.id'] || '',
     securityPatch: props['ro.build.version.security_patch'] || '',
+    apiLevel: os.apiLevel || undefined,
+    kernelVersion: os.kernelVersion || undefined,
+    hardwareModel: os.hardwareModel || undefined,
     cpuArchitecture: props['ro.product.cpu.abi'] || 'arm64-v8a',
     cpuCores: cores,
     maxFreqGhz: freq ?? 0,

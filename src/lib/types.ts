@@ -31,6 +31,12 @@ export interface DeviceInfo {
   osVersion: string;
   buildNumber: string;
   securityPatch: string;
+  /** Android SDK level, when getprop reported it. */
+  apiLevel?: string;
+  /** Kernel release from uname, when the device printed it. */
+  kernelVersion?: string;
+  /** Board or product type, such as husky or iPhone15,2. */
+  hardwareModel?: string;
   cpuArchitecture: string;
   cpuCores: number;
   maxFreqGhz: number;

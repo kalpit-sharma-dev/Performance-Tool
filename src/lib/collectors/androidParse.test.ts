@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS } from '../seedSessions';
 import {
+  parseAndroidOsFacts,
   parseAdbDevices,
   parseAndroidSample,
   parseGfxinfo,
@@ -118,7 +119,12 @@ test('a sample without frame stats is rejected instead of inventing fps', () => 
 });
 
 test('getprop and ios dumps keep only values the tool actually read', () => {
-  const props = parseGetprop('[ro.product.model]: [Pixel 9 Pro]\n[ro.build.version.release]: [15]');
+  const props = parseGetprop('[ro.product.model]: [Pixel 9 Pro]\n[ro.build.version.release]: [15]\n[ro.build.version.sdk]: [35]\n[ro.product.board]: [husky]');
+  assert.deepEqual(parseAndroidOsFacts(props, '6.1.75-android14\n'), {
+    apiLevel: '35',
+    kernelVersion: '6.1.75-android14',
+    hardwareModel: 'husky',
+  });
   assert.equal(props['ro.product.model'], 'Pixel 9 Pro');
   assert.equal(props['ro.build.version.release'], '15');
 

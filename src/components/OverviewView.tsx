@@ -9,8 +9,8 @@ import {
   formatOffsetTime,
 } from '../lib/analytics';
 import { triggerDownload } from '../lib/exporters';
+import { DASHBOARD_ORDER } from '../lib/dashboards';
 import type { PerformanceScoreWeights, SessionData } from '../lib/types';
-import { SessionDashboard } from './TimeSeriesChart';
 
 interface OverviewViewProps {
   session: SessionData;
@@ -206,7 +206,30 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
         </div>
       </div>
 
-      <SessionDashboard session={session} />
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Dashboards</h2>
+            <p className="text-xs text-slate-500">CPU, memory, render, power, network, and the operating system each have their own board.</p>
+          </div>
+          <button type="button" onClick={() => onNavigate('dashboards')} className="text-xs font-semibold text-blue-600 hover:text-blue-700">
+            Open dashboards
+          </button>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-3">
+          {DASHBOARD_ORDER.map((board) => (
+            <button
+              key={board.id}
+              type="button"
+              onClick={() => onNavigate('dashboards')}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:bg-white"
+            >
+              <div className="text-xs font-semibold text-slate-900">{board.label}</div>
+              <div className="mt-0.5 text-[11px] text-slate-500">{board.summary}</div>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* Correlated Incident + Active Alerts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

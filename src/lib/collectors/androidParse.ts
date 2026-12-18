@@ -94,6 +94,19 @@ export function parseAdbDevices(text: string): Array<{
   return rows;
 }
 
+export function parseAndroidOsFacts(props: Record<string, string>, uname: string): {
+  apiLevel: string;
+  kernelVersion: string;
+  hardwareModel: string;
+} {
+  const kernel = uname.trim().split(/\s+/)[0] || props['ro.kernel.version'] || props['ro.build.kernel.id'] || '';
+  return {
+    apiLevel: props['ro.build.version.sdk'] || '',
+    kernelVersion: kernel,
+    hardwareModel: props['ro.product.board'] || props['ro.hardware'] || props['ro.product.device'] || '',
+  };
+}
+
 export function parseGetprop(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /\[([^\]]+)\]:\s*\[([^\]]*)\]/g;

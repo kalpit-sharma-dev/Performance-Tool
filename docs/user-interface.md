@@ -25,7 +25,7 @@ Session name, device, package, version, and collector source. Four cards:
 
 The score is a weighted composite of CPU, memory, render, network, and stability. Network is left out of the weight when the session has no API calls. An empty metric series scores N/A.
 
-**Session graphs** sit under the score. Each chart is drawn only when that signal has at least one sample: CPU, CPU frequency, memory, FPS, jank, frame percentiles, layout and draw, GPU, battery level, temperature, current, voltage, network rate, signal, disk rate, energy, API latency, thermal zones, and active sensor rates. Signals the capture did not include are listed under the grid. A gap in a line is a sample that omitted that field.
+**Dashboards** is a separate page with six boards: CPU, Memory, Render, Power, Network, and Operating system. Each board draws only the charts that have samples. The operating-system board lists the OS version, API level, kernel, build, security patch, hardware, CPU, RAM, storage, uptime, radio, signal, charging, thermal state, and display refresh. A field the device did not report stays N/A. Overview links to these boards.
 
 The incident panel is built from samples that crossed a threshold. It names the measured CPU, memory, jank, or API call. It does not invent a method stack. Alerts can be acknowledged or exported as CSV.
 
@@ -91,6 +91,8 @@ Frame timing, screen load (N/A until a `Displayed` line), log lines for the pack
 Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start.
 
 ## Reports & Export
+
+The HTML report and the print preview include the operating-system fact sheet, a chart section for every dashboard, the sample checkpoint table, device components, threads, alerts, and crashes, in addition to the score, incident, SDK, API, and log sections. A chart is omitted when that signal was not collected, and the report names it.
 
 Exports the active session:
 

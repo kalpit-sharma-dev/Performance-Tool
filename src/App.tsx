@@ -10,6 +10,7 @@ import {
   GitBranch,
   Layers,
   LayoutDashboard,
+  Monitor,
   Menu,
   Settings,
   Terminal,
@@ -19,6 +20,7 @@ import { BatteryNetworkView } from './components/BatteryNetworkView';
 import { CpuMemoryView } from './components/CpuMemoryView';
 import { DatabaseHardwareView } from './components/DatabaseHardwareView';
 import { LiveProfilerView } from './components/LiveProfilerView';
+import { DashboardsView } from './components/DashboardsView';
 import { OverviewView } from './components/OverviewView';
 import { PerfettoProfilerView } from './components/PerfettoProfilerView';
 import { ReportsExportView } from './components/ReportsExportView';
@@ -70,6 +72,7 @@ function ingestPoint(
 
 type NavTab =
   | 'overview'
+  | 'dashboards'
   | 'live'
   | 'cpu_memory'
   | 'network'
@@ -83,6 +86,7 @@ type NavTab =
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'dashboards', label: 'Dashboards', icon: Monitor },
   { id: 'live', label: 'Live Monitor', icon: Activity },
   { id: 'cpu_memory', label: 'CPU & Memory', icon: Cpu },
   { id: 'network', label: 'Battery & Network', icon: BatteryCharging },
@@ -890,6 +894,7 @@ export default function App() {
                   onAcknowledgeAlert={handleAcknowledgeAlert}
                 />
               )}
+              {activeTab === 'dashboards' && <DashboardsView session={activeSession} />}
               {activeTab === 'live' && (
                 <LiveProfilerView
                   session={activeSession}

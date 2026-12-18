@@ -8,6 +8,7 @@ import {
   evaluateSdkBudgets,
   formatOffsetTime,
 } from './analytics';
+import { DASHBOARD_ORDER, buildDashboard, chartSvg, finiteSeriesValues, osFactRows } from './dashboards';
 import { exportPerfettoChromeTraceJson } from './perfetto';
 import type { SessionData } from './types';
 
@@ -138,18 +139,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildSvgPolyline(values: Array<number | null>, width: number, height: number, maxVal: number, color: string): string {
-  const present = values.filter((value): value is number => value != null && Number.isFinite(value));
-  if (present.length < 2) return '';
-  const safeMax = Math.max(1, maxVal);
-  const pts = present.map((v, idx) => {
-    const x = present.length === 1 ? width / 2 : (idx / (present.length - 1)) * width;
-    const y = height - Math.min(1, Math.max(0, v / safeMax)) * (height - 12) - 6;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.join(' ')}" />`;
-}
-
 export function buildStandaloneHtmlReport(session: SessionData, compareWith?: SessionData | null): string {
   const leak = detectMemoryLeak(session.metrics);
   const incident = correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks);
@@ -170,13 +159,45 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   const peakMem = peakText(session.metrics.map((m) => m.appMemoryMb));
   const avgFps = meanText(session.metrics.map((m) => m.fps));
 
-  const cpuSvg = buildSvgPolyline(session.metrics.map((m) => m.appCpuPercent), 760, 160, 300, '#2563EB');
-  const memSvg = buildSvgPolyline(session.metrics.map((m) => m.appMemoryMb), 760, 160, 900, '#B45309');
-  const fpsSvg = buildSvgPolyline(session.metrics.map((m) => m.fps), 760, 160, 65, '#7C3AED');
-  const batterySvg = buildSvgPolyline(session.metrics.map((m) => m.batteryPercent), 360, 120, 100, '#16A34A');
-  const currentSvg = buildSvgPolyline(session.metrics.map((m) => m.batteryCurrentMa == null ? null : Math.abs(m.batteryCurrentMa)), 360, 120, 2000, '#15803D');
-  const jankSvg = buildSvgPolyline(session.metrics.map((m) => m.renderJanks), 360, 120, 40, '#7C3AED');
-  const netSvg = buildSvgPolyline(session.metrics.map((m) => m.networkDownloadKb), 360, 120, 600, '#DC2626');
+  const cell = (value: number | null | undefined, digits = 1, suffix = '') =>
+    value == null || !Number.isFinite(value) ? 'N/A' : `${value.toFixed(digits)}${suffix}`;
+  const osRows = osFactRows(session)
+    .map((row) => `<tr><td>${escapeHtml(row.label)}</td><td class="mono">${escapeHtml(row.value)}</td></tr>`)
+    .join('');
+  const dashboardHtml = DASHBOARD_ORDER.map((board) => {
+    const panels = buildDashboard(board.id, session);
+    const visible = panels.filter((panel) => finiteSeriesValues(panel.series).length > 0);
+    const hidden = panels.filter((panel) => finiteSeriesValues(panel.series).length === 0).map((panel) => panel.title);
+    const charts = visible
+      .map(
+        (panel) => `<div><div style="font-size:13px;font-weight:600;">${escapeHtml(panel.title)}</div>${panel.note ? `<div class="meta" style="margin:2px 0 6px;">${escapeHtml(panel.note)}</div>` : ''}${chartSvg(panel.series)}</div>`
+      )
+      .join('');
+    return `<div class="card"><h2>${escapeHtml(board.label)} dashboard</h2><p class="meta" style="margin-top:-6px;">${escapeHtml(board.summary)}</p><div class="charts">${charts || '<p class="meta">None of these signals were in the capture.</p>'}</div>${hidden.length ? `<p class="meta">Not in this session: ${escapeHtml(hidden.join(', '))}.</p>` : ''}</div>`;
+  }).join('');
+  const latestComponents = new Map<string, NonNullable<SessionData['componentReadings']>[number]>();
+  for (const row of session.componentReadings ?? []) latestComponents.set(`${row.group}:${row.name}`, row);
+  const componentRows = [...latestComponents.values()]
+    .map(
+      (row) =>
+        `<tr><td>${escapeHtml(row.group)}</td><td>${escapeHtml(row.name)}</td><td class="mono">${row.value == null ? 'N/A' : row.value}</td><td>${escapeHtml(row.unit)}</td><td class="mono">${row.periodUs ?? 'N/A'}</td><td>${escapeHtml(row.detail)}</td></tr>`
+    )
+    .join('');
+  const threadRows = (session.threadSamples ?? [])
+    .map((thread) => `<tr><td>${escapeHtml(thread.name)}</td><td class="mono">${thread.tid}</td><td>${thread.state}</td><td class="mono">${thread.cpuPercent.toFixed(1)}%</td></tr>`)
+    .join('');
+  const alertRows = session.alerts
+    .map(
+      (alert) =>
+        `<tr><td class="mono">${formatOffsetTime(alert.offsetMs)}</td><td class="${alert.severity === 'critical' ? 'tag-crit' : 'tag-warn'}">${alert.severity}</td><td>${escapeHtml(alert.category)}</td><td>${escapeHtml(alert.title)}</td><td class="mono">${escapeHtml(alert.metricValue)}</td></tr>`
+    )
+    .join('');
+  const crashRows = session.crashes
+    .map(
+      (crash) =>
+        `<tr><td>${escapeHtml(crash.type)}</td><td>${escapeHtml(crash.title)}</td><td>${escapeHtml(crash.lastScreen)}</td><td class="mono">${crash.cpuAtCrash ?? 'N/A'}</td><td class="mono">${crash.ramAtCrashMb ?? 'N/A'}</td></tr>`
+    )
+    .join('');
 
   return `<!doctype html>
 <html lang="en">
@@ -192,6 +213,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   h2 { font-size: 16px; margin: 0 0 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
   .meta { font-size: 13px; color: #475569; }
   .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; }
   .kpi-label { font-size: 12px; color: #64748b; }
   .kpi-val { font-size: 20px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 4px; }
@@ -204,7 +226,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   .tag-crit { color: #b91c1c; font-weight: 600; }
   .tag-warn { color: #b45309; font-weight: 600; }
   .tag-ok { color: #15803d; font-weight: 600; }
-  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 900px) { .grid, .charts { grid-template-columns: 1fr; } }
   @media print { body { background: #fff; padding: 0; } .no-print { display: none; } }
 </style>
 </head>
@@ -235,35 +257,64 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   </div>
 
   <div class="card">
-    <h2>Synchronized Telemetry Overview &amp; Offline Time-Window Filter</h2>
+    <h2>Operating system</h2>
+    <table>
+      <tbody>${osRows}</tbody>
+    </table>
+  </div>
+
+  ${dashboardHtml}
+
+  <div class="card">
+    <h2>Sample checkpoints</h2>
     <div class="controls no-print">
       <label class="meta">Start % <input id="winStart" type="number" min="0" max="95" value="0" oninput="filterTimeWindow()" style="width:68px;" /></label>
       <label class="meta">End % <input id="winEnd" type="number" min="5" max="100" value="100" oninput="filterTimeWindow()" style="width:68px;" /></label>
       <span id="winSummary" class="meta mono"></span>
     </div>
-    <div style="font-size:12px;color:#475569;margin-bottom:8px;">Blue: App CPU (%) · Amber: App Memory PSS (MB) · Violet: Render FPS</div>
-    <svg viewBox="0 0 760 170" width="100%" height="170" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-      ${cpuSvg}
-      ${memSvg}
-      ${fpsSvg}
-    </svg>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;">
-      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Battery %</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${batterySvg}</svg></div>
-      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Battery current magnitude (mA)</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${currentSvg}</svg></div>
-      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Janky frames</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${jankSvg}</svg></div>
-      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Download KB/s</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${netSvg}</svg></div>
-    </div>
-    <table id="samplesTable" style="margin-top:12px;">
-      <thead><tr><th>Offset</th><th>Screen</th><th>App CPU</th><th>Memory PSS</th><th>FPS</th><th>Energy</th></tr></thead>
+    <table id="samplesTable">
+      <thead><tr><th>Offset</th><th>Screen</th><th>App CPU</th><th>Device CPU</th><th>Freq</th><th>Memory</th><th>FPS</th><th>Jank</th><th>Battery</th><th>Current</th><th>Temp</th><th>Radio</th><th>Signal</th><th>Down</th><th>Disk R</th></tr></thead>
       <tbody>
         ${session.metrics
           .filter((_, idx) => idx % 5 === 0 || idx === session.metrics.length - 1)
-          .map((m, _i, arr) => {
+          .map((m) => {
             const pct = session.metrics.length > 1 ? Math.round((m.offsetMs / Math.max(1, session.metrics[session.metrics.length - 1].offsetMs)) * 100) : 0;
-            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent == null ? 'N/A' : `${m.appCpuPercent.toFixed(1)}%`}</td><td class="mono">${m.appMemoryMb == null ? 'N/A' : `${m.appMemoryMb.toFixed(1)} MB`}</td><td class="mono">${m.fps == null ? 'N/A' : m.fps.toFixed(1)}</td><td class="mono">${m.energyScore == null ? 'N/A' : m.energyScore.toFixed(0)}</td></tr>`;
+            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${cell(m.appCpuPercent, 1, '%')}</td><td class="mono">${cell(m.deviceCpuPercent, 1, '%')}</td><td class="mono">${cell(m.cpuFreqMhz, 0)}</td><td class="mono">${cell(m.appMemoryMb, 1, ' MB')}</td><td class="mono">${cell(m.fps, 1)}</td><td class="mono">${cell(m.renderJanks, 0)}</td><td class="mono">${cell(m.batteryPercent, 0, '%')}</td><td class="mono">${cell(m.batteryCurrentMa, 0)}</td><td class="mono">${cell(m.batteryTempC, 1)}</td><td>${escapeHtml(m.radioTechnology || m.networkType || 'N/A')}</td><td class="mono">${cell(m.signalDbm, 0)}</td><td class="mono">${cell(m.networkDownloadKb, 1)}</td><td class="mono">${cell(m.diskReadKb, 1)}</td></tr>`;
           })
           .join('')}
       </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Device components</h2>
+    <table>
+      <thead><tr><th>Group</th><th>Name</th><th>Value</th><th>Unit</th><th>Period µs</th><th>Detail</th></tr></thead>
+      <tbody>${componentRows || '<tr><td colspan="6">No thermal, sensor, GPU, or radio rows were stored.</td></tr>'}</tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Threads</h2>
+    <table>
+      <thead><tr><th>Name</th><th>TID</th><th>State</th><th>CPU</th></tr></thead>
+      <tbody>${threadRows || '<tr><td colspan="4">No thread rows were collected.</td></tr>'}</tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Alerts</h2>
+    <table>
+      <thead><tr><th>Offset</th><th>Severity</th><th>Category</th><th>Title</th><th>Value</th></tr></thead>
+      <tbody>${alertRows || '<tr><td colspan="5">No alerts.</td></tr>'}</tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Crashes and ANRs</h2>
+    <table>
+      <thead><tr><th>Type</th><th>Title</th><th>Screen</th><th>CPU</th><th>Memory MB</th></tr></thead>
+      <tbody>${crashRows || '<tr><td colspan="5">No crashes or ANRs were captured.</td></tr>'}</tbody>
     </table>
   </div>
 

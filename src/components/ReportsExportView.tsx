@@ -9,6 +9,7 @@ import {
   triggerDownload,
 } from '../lib/exporters';
 import type { SessionData } from '../lib/types';
+import { DashboardsView } from './DashboardsView';
 
 interface ReportsExportViewProps {
   session: SessionData;
@@ -123,7 +124,7 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
               Complete ZIP Bundle
             </div>
             <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Packages structured JSON, all 8 CSV datasets, standalone offline HTML report, diagnostics summary, and plain-text logs.
+              Packages the session JSON, every CSV dataset, the standalone HTML report, diagnostics summary, and plain-text logs.
             </p>
           </div>
           <button
@@ -143,7 +144,7 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
               Standalone Interactive HTML
             </div>
             <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Single self-contained offline dashboard with embedded SVG charts, SDK budget table, log search, and session comparison.
+              One offline file with the OS fact sheet, a chart section for every dashboard, components, threads, alerts, crashes, and logs.
             </p>
           </div>
           <button
@@ -163,7 +164,7 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
               Executive &amp; Technical PDF
             </div>
             <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Formatted 14-section diagnostic dossier covering executive summary, device/app specs, root-cause findings, and recommendations.
+              Print view with the OS fact sheet, every dashboard, the incident, and the SDK audit.
             </p>
           </div>
           <div className="mt-4 flex gap-2">
@@ -282,6 +283,8 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
               <div className="font-mono font-bold text-slate-900">{session.crashes.length}</div>
             </div>
           </div>
+
+          <DashboardsView session={session} showAll />
 
           {incident && (
             <div className="space-y-2 text-xs">
