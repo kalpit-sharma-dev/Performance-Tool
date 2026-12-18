@@ -74,13 +74,26 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
   const totalGcCount = metrics.reduce((s, m) => s + m.gcCount, 0);
   const totalGcPause = metrics.reduce((s, m) => s + m.gcPauseMs, 0);
 
+  const flameFrames = session.flameFrames ?? [];
+  const [selectedFrameId, setSelectedFrameId] = useState<string>(flameFrames[0]?.id ?? '');
+  const selectedFrame = flameFrames.find((f) => f.id === selectedFrameId) ?? flameFrames[0] ?? null;
+  const maxDepth = Math.max(0, ...flameFrames.map((f) => f.depth));
+
+  const categoryColor = (cat: string) => {
+    if (cat === 'UI Thread') return '#2563EB';
+    if (cat === 'SDK') return '#D97706';
+    if (cat === 'JSON/Parsing') return '#7C3AED';
+    if (cat === 'Crypto') return '#DC2626';
+    return '#0D9488';
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">CPU Profiling &amp; Memory Leak Diagnostics</h1>
           <p className="mt-1 text-xs text-slate-500">
-            Per-core utilization, method hotspots, Dalvik vs Native heap growth, and baseline retention analysis
+            Per-core utilization, interactive CPU flame graph, thread states, component memory, and lifecycle callbacks
           </p>
         </div>
         <button
@@ -172,6 +185,122 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                     <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">{node.category}</td>
                     <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-700">{node.selfCpuPercent.toFixed(1)}%</td>
                     <td className="py-2.5 text-right font-mono tabular-nums font-semibold text-blue-700">{node.totalCpuPercent.toFixed(1)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive SVG CPU Flame Graph + Per-Thread States */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">CPU Call-Stack Flame Graph</h2>
+              <p className="text-xs text-slate-500">Click any stack frame to inspect self vs inclusive execution time</p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-slate-600">
+              <span><span className="inline-block h-2 w-2 rounded-sm bg-blue-600 mr-1" />UI Thread</span>
+              <span><span className="inline-block h-2 w-2 rounded-sm bg-amber-600 mr-1" />SDK</span>
+              <span><span className="inline-block h-2 w-2 rounded-sm bg-violet-600 mr-1" />Parsing</span>
+              <span><span className="inline-block h-2 w-2 rounded-sm bg-teal-600 mr-1" />Network</span>
+            </div>
+          </div>
+
+          {flameFrames.length === 0 ? (
+            <p className="text-xs text-slate-500 py-6">No stack-trace flame samples captured for this session.</p>
+          ) : (
+            <>
+              <svg
+                viewBox={`0 0 700 ${(maxDepth + 1) * 34 + 12}`}
+                className="w-full h-auto rounded-lg border border-slate-200 bg-slate-50"
+              >
+                {flameFrames.map((frame) => {
+                  const x = (frame.startPct / 100) * 684 + 8;
+                  const w = Math.max(8, (frame.widthPct / 100) * 684 - 2);
+                  const y = (maxDepth - frame.depth) * 34 + 6;
+                  const isSel = selectedFrame?.id === frame.id;
+                  return (
+                    <g
+                      key={frame.id}
+                      onClick={() => setSelectedFrameId(frame.id)}
+                      className="cursor-pointer"
+                    >
+                      <rect
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={28}
+                        rx={3}
+                        fill={categoryColor(frame.category)}
+                        opacity={isSel ? 1 : 0.84}
+                        stroke={isSel ? '#0F172A' : '#FFFFFF'}
+                        strokeWidth={isSel ? 2 : 1}
+                      />
+                      {w > 54 && (
+                        <text
+                          x={x + 6}
+                          y={y + 18}
+                          fontSize="10"
+                          fill="#FFFFFF"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {frame.name.slice(0, Math.max(6, Math.floor(w / 6.8)))}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {selectedFrame && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                  <span className="font-semibold text-slate-900">{selectedFrame.name}</span>
+                  <span className="text-slate-600">
+                    Self: <strong>{selectedFrame.selfMs} ms</strong> · Total: <strong>{selectedFrame.totalMs} ms</strong> · Share: {selectedFrame.widthPct}% ({selectedFrame.category})
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">Per-Thread Utilization &amp; Thread States</h2>
+            <p className="text-xs text-slate-500">Contention visibility across Runnable, Waiting, and Blocked threads</p>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-2 pr-2 font-semibold">TID / Thread</th>
+                  <th className="py-2 pr-2 font-semibold">State</th>
+                  <th className="py-2 pr-2 font-semibold text-right">CPU %</th>
+                  <th className="py-2 font-semibold text-right">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                {(session.threadSamples ?? []).map((t) => (
+                  <tr key={t.tid} className="hover:bg-slate-50">
+                    <td className="py-2 pr-2 text-slate-900">
+                      {t.name} <span className="text-slate-400">#{t.tid}</span>
+                    </td>
+                    <td
+                      className={`py-2 pr-2 font-semibold ${
+                        t.state === 'BLOCKED'
+                          ? 'text-red-600'
+                          : t.state === 'RUNNABLE'
+                            ? 'text-emerald-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {t.state}
+                    </td>
+                    <td className="py-2 pr-2 text-right text-slate-900">{t.cpuPercent.toFixed(1)}%</td>
+                    <td className="py-2 text-right text-slate-600">{t.cpuTimeMs} ms</td>
                   </tr>
                 ))}
               </tbody>
@@ -314,6 +443,54 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Component Memory Breakdown + Foreground/Background Lifecycle */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">Memory by Component &amp; Retainers</h2>
+            <p className="text-xs text-slate-500">Top subsystems consuming Dalvik/Native memory across screen lifecycles</p>
+          </div>
+          <div className="mt-3 space-y-2.5 text-xs">
+            {(session.memoryByComponent ?? []).map((slice) => (
+              <div key={slice.component} className="space-y-1">
+                <div className="flex justify-between gap-2">
+                  <span className="font-medium text-slate-800">{slice.component}</span>
+                  <span className="font-mono tabular-nums text-slate-600">
+                    {slice.retainedMb.toFixed(1)} MB retained / {slice.allocatedMb.toFixed(1)} MB alloc ({slice.sharePct.toFixed(1)}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-amber-600" style={{ width: `${Math.min(100, slice.sharePct)}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">Foreground / Background &amp; Low-Memory Callbacks</h2>
+            <p className="text-xs text-slate-500">Process state changes, onTrimMemory events, and background telemetry flushes</p>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100 text-xs">
+            {(session.lifecycleEvents ?? []).map((ev) => (
+              <div key={ev.id} className="py-2 flex items-start justify-between gap-3">
+                <div>
+                  <div className="font-mono font-semibold text-slate-900">
+                    {ev.event}
+                    <span className={`ml-2 text-[11px] font-sans ${ev.foreground ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {ev.foreground ? 'Foreground' : 'Background'}
+                    </span>
+                  </div>
+                  <div className="text-slate-500 mt-0.5">{ev.detail}</div>
+                </div>
+                <span className="font-mono tabular-nums text-slate-400 shrink-0">{formatOffsetTime(ev.offsetMs)}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>

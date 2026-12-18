@@ -1,20 +1,27 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, Cpu, BatteryCharging, HardDrive, Activity } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Cpu, BatteryCharging, HardDrive, Activity, Download, Gauge } from 'lucide-react';
 import {
+  computeAppPerformanceScore,
   computePercentiles,
   correlateIncidentTimeline,
   detectMemoryLeak,
   evaluateSdkBudgets,
   formatOffsetTime,
 } from '../lib/analytics';
-import type { SessionData } from '../lib/types';
+import { triggerDownload } from '../lib/exporters';
+import type { PerformanceScoreWeights, SessionData } from '../lib/types';
 
 interface OverviewViewProps {
   session: SessionData;
+  scoreWeights?: PerformanceScoreWeights;
   onNavigate: (tab: string) => void;
   onAcknowledgeAlert: (alertId: string) => void;
 }
 
-export function OverviewView({ session, onNavigate, onAcknowledgeAlert }: OverviewViewProps) {
+export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeAlert }: OverviewViewProps) {
+  const [alertSeverity, setAlertSeverity] = useState<'ALL' | 'critical' | 'warning'>('ALL');
+  const [alertCategory, setAlertCategory] = useState<string>('ALL');
+
   const metrics = session.metrics;
   const latest = metrics[metrics.length - 1];
   const avgCpu = metrics.length
@@ -28,10 +35,35 @@ export function OverviewView({ session, onNavigate, onAcknowledgeAlert }: Overvi
   const totalJanks = metrics.reduce((sum, m) => sum + m.renderJanks, 0);
 
   const leak = detectMemoryLeak(metrics);
+  const perfScore = computeAppPerformanceScore(session, scoreWeights);
   const sdkStatuses = evaluateSdkBudgets(session.sdks);
   const incident = correlateIncidentTimeline(metrics, session.apis, session.logs, session.marks);
   const apiPercentiles = computePercentiles(session.apis.map((a) => a.durationMs));
   const unackAlerts = session.alerts.filter((a) => !a.acknowledged);
+
+  const alertCategories = useMemo(
+    () => Array.from(new Set(session.alerts.map((a) => a.category))),
+    [session.alerts]
+  );
+
+  const filteredAlerts = useMemo(
+    () =>
+      session.alerts.filter(
+        (a) =>
+          (alertSeverity === 'ALL' || a.severity === alertSeverity) &&
+          (alertCategory === 'ALL' || a.category === alertCategory)
+      ),
+    [session.alerts, alertSeverity, alertCategory]
+  );
+
+  const handleExportAlerts = () => {
+    const header = 'id,timestamp,offset_ms,severity,category,title,metric_value,threshold_value,screen,acknowledged';
+    const rows = filteredAlerts.map(
+      (a) =>
+        `"${a.id}","${a.timestamp}",${a.offsetMs},"${a.severity}","${a.category}","${a.title.replace(/"/g, '""')}","${a.metricValue}","${a.thresholdValue}","${a.relatedScreen}",${a.acknowledged}`
+    );
+    triggerDownload(`${session.sessionId}_alerts.csv`, [header, ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
 
   return (
     <div className="space-y-6">
@@ -73,7 +105,7 @@ export function OverviewView({ session, onNavigate, onAcknowledgeAlert }: Overvi
             <span className="text-xs font-mono tabular-nums text-slate-500">avg · peak {peakCpu}%</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Cold launch {session.application.coldStartMs} ms · {latest?.threads ?? 0} threads
+            Cold {session.application.coldStartMs}ms · Warm {session.application.warmStartMs}ms · Hot {session.application.hotStartMs}ms
           </p>
         </div>
 
@@ -126,6 +158,36 @@ export function OverviewView({ session, onNavigate, onAcknowledgeAlert }: Overvi
         </div>
       </div>
 
+      {/* Application Performance Score Band */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Gauge className="h-5 w-5 text-blue-600 shrink-0" />
+          <div>
+            <div className="text-xs font-semibold text-slate-900">Application Performance Score</div>
+            <div className="text-[11px] text-slate-500">
+              Weighted composite health across CPU, Memory, Render, API Latency, and Crash Stability
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-5 text-xs font-mono tabular-nums">
+          <div className="flex items-baseline gap-1.5">
+            <span
+              className={`text-xl font-bold ${
+                perfScore.grade === 'Good' ? 'text-emerald-600' : perfScore.grade === 'Fair' ? 'text-amber-600' : 'text-red-600'
+              }`}
+            >
+              {perfScore.score}/100
+            </span>
+            <span className="text-slate-500 font-sans font-semibold">{perfScore.grade}</span>
+          </div>
+          <span className="text-slate-600">CPU: <strong>{perfScore.breakdown.cpuScore}</strong></span>
+          <span className="text-slate-600">Mem: <strong>{perfScore.breakdown.memoryScore}</strong></span>
+          <span className="text-slate-600">Render: <strong>{perfScore.breakdown.renderScore}</strong></span>
+          <span className="text-slate-600">Net: <strong>{perfScore.breakdown.networkScore}</strong></span>
+          <span className="text-slate-600">Stability: <strong>{perfScore.breakdown.stabilityScore}</strong></span>
+        </div>
+      </div>
+
       {/* Correlated Incident + Active Alerts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5">
@@ -171,28 +233,68 @@ export function OverviewView({ session, onNavigate, onAcknowledgeAlert }: Overvi
         </div>
 
         <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 flex flex-col">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Active Resource Alerts</h2>
-              <p className="text-xs text-slate-500">{unackAlerts.length} unacknowledged · {session.alerts.length} total</p>
+              <h2 className="text-sm font-semibold text-slate-900">Alert History &amp; Resource Triggers</h2>
+              <p className="text-xs text-slate-500">{unackAlerts.length} unacknowledged · {filteredAlerts.length} shown</p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('settings')}
-              className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
-            >
-              Configure Thresholds
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportAlerts}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Download className="h-3 w-3" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+              >
+                Thresholds
+              </button>
+            </div>
           </div>
 
+          {session.alerts.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="Filter alerts by severity"
+                value={alertSeverity}
+                onChange={(e) => setAlertSeverity(e.target.value as 'ALL' | 'critical' | 'warning')}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+              >
+                <option value="ALL">All Severities</option>
+                <option value="critical">Critical</option>
+                <option value="warning">Warning</option>
+              </select>
+              <select
+                aria-label="Filter alerts by category"
+                value={alertCategory}
+                onChange={(e) => setAlertCategory(e.target.value)}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+              >
+                <option value="ALL">All Categories</option>
+                {alertCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="mt-3 flex-1 space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {session.alerts.length === 0 ? (
+            {filteredAlerts.length === 0 ? (
               <div className="flex items-center gap-2 py-8 text-xs text-slate-500 justify-center">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                All resource metrics remained within configured thresholds.
+                {session.alerts.length === 0
+                  ? 'All resource metrics remained within configured thresholds.'
+                  : 'No alerts match the active filter.'}
               </div>
             ) : (
-              session.alerts.map((alert) => (
+              filteredAlerts.map((alert) => (
                 <div
                   key={alert.id}
                   className={`rounded-lg border p-3 text-xs ${

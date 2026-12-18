@@ -1,5 +1,14 @@
 import JSZip from 'jszip';
-import { compareSessions, computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets, formatOffsetTime } from './analytics';
+import {
+  compareSessions,
+  computeAppPerformanceScore,
+  computePercentiles,
+  correlateIncidentTimeline,
+  detectMemoryLeak,
+  evaluateSdkBudgets,
+  formatOffsetTime,
+} from './analytics';
+import { exportPerfettoChromeTraceJson } from './perfetto';
 import type { SessionData } from './types';
 
 function escapeCsv(val: unknown): string {
@@ -141,6 +150,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   const incident = correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks);
   const apiStats = computePercentiles(session.apis.map((a) => a.durationMs));
   const sdkStatuses = evaluateSdkBudgets(session.sdks);
+  const perfScore = computeAppPerformanceScore(session);
   const comparison = compareWith ? compareSessions(compareWith, session) : null;
 
   const avgCpu = session.metrics.length
@@ -168,19 +178,20 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   h1 { font-size: 22px; margin: 0 0 6px; }
   h2 { font-size: 16px; margin: 0 0 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
   .meta { font-size: 13px; color: #475569; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
   .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; }
   .kpi-label { font-size: 12px; color: #64748b; }
-  .kpi-val { font-size: 22px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 4px; }
+  .kpi-val { font-size: 20px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 4px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; }
   th { background: #f8fafc; font-weight: 600; color: #475569; }
   .mono { font-family: ui-monospace, monospace; }
-  .controls { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .controls { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
   input, select { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
   .tag-crit { color: #b91c1c; font-weight: 600; }
   .tag-warn { color: #b45309; font-weight: 600; }
   .tag-ok { color: #15803d; font-weight: 600; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
   @media print { body { background: #fff; padding: 0; } .no-print { display: none; } }
 </style>
 </head>
@@ -197,11 +208,13 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
     <div class="meta" style="margin-top:6px;">
       Window: ${escapeHtml(session.startTime)} to ${escapeHtml(session.endTime ?? 'Active')} ·
       Sampling: ${session.samplingMode} (${session.samplingIntervalMs}ms) ·
-      Monitoring Overhead: ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB RAM
+      Monitoring Overhead: ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB RAM ·
+      Battery Health: ${session.device.batteryHealthPct ?? 'N/A'}% (${session.device.batteryCapacityMah ?? '—'} mAh)
     </div>
   </div>
 
   <div class="grid">
+    <div class="kpi"><div class="kpi-label">App Performance Score</div><div class="kpi-val">${perfScore.score}/100 (${perfScore.grade})</div></div>
     <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu}%</div></div>
     <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem} MB</div></div>
     <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps} FPS</div></div>
@@ -209,13 +222,30 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   </div>
 
   <div class="card">
-    <h2>Synchronized Telemetry Overview (Offline Embedded SVG)</h2>
+    <h2>Synchronized Telemetry Overview &amp; Offline Time-Window Filter</h2>
+    <div class="controls no-print">
+      <label class="meta">Start % <input id="winStart" type="number" min="0" max="95" value="0" oninput="filterTimeWindow()" style="width:68px;" /></label>
+      <label class="meta">End % <input id="winEnd" type="number" min="5" max="100" value="100" oninput="filterTimeWindow()" style="width:68px;" /></label>
+      <span id="winSummary" class="meta mono"></span>
+    </div>
     <div style="font-size:12px;color:#475569;margin-bottom:8px;">Blue: App CPU (%) · Amber: App Memory PSS (MB) · Violet: Render FPS</div>
     <svg viewBox="0 0 760 170" width="100%" height="170" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
       ${cpuSvg}
       ${memSvg}
       ${fpsSvg}
     </svg>
+    <table id="samplesTable" style="margin-top:12px;">
+      <thead><tr><th>Offset</th><th>Screen</th><th>App CPU</th><th>Memory PSS</th><th>FPS</th><th>Energy</th></tr></thead>
+      <tbody>
+        ${session.metrics
+          .filter((_, idx) => idx % 5 === 0 || idx === session.metrics.length - 1)
+          .map((m, _i, arr) => {
+            const pct = session.metrics.length > 1 ? Math.round((m.offsetMs / Math.max(1, session.metrics[session.metrics.length - 1].offsetMs)) * 100) : 0;
+            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent.toFixed(1)}%</td><td class="mono">${m.appMemoryMb.toFixed(1)} MB</td><td class="mono">${m.fps.toFixed(1)}</td><td class="mono">${m.energyScore.toFixed(0)}</td></tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>
   </div>
 
   <div class="card">
@@ -303,6 +333,21 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   </div>
 </div>
 <script>
+function filterTimeWindow() {
+  var s = Number(document.getElementById('winStart').value || 0);
+  var e = Number(document.getElementById('winEnd').value || 100);
+  var rows = document.querySelectorAll('#samplesTable tbody tr');
+  var shown = 0;
+  rows.forEach(function(r) {
+    var pct = Number(r.getAttribute('data-pct') || 0);
+    var ok = pct >= s && pct <= e;
+    r.style.display = ok ? '' : 'none';
+    if (ok) shown++;
+  });
+  var sumEl = document.getElementById('winSummary');
+  if (sumEl) sumEl.textContent = 'Showing ' + shown + ' sampled checkpoints (' + s + '%–' + e + '%)';
+}
+filterTimeWindow();
 function filterLogs() {
   var q = document.getElementById('logSearch').value.toLowerCase();
   var lvl = document.getElementById('logLevel').value;
@@ -328,7 +373,76 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
   root.file('session.json', JSON.stringify(session, null, 2));
   root.file('device_info.json', JSON.stringify(session.device, null, 2));
   root.file('app_info.json', JSON.stringify(session.application, null, 2));
+  root.file(
+    'cpu_metrics.json',
+    JSON.stringify(
+      {
+        samples: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, appCpuPercent: m.appCpuPercent, deviceCpuPercent: m.deviceCpuPercent, threads: m.threads })),
+        hotspots: session.cpuHotspots,
+        threadSamples: session.threadSamples ?? [],
+        flameFrames: session.flameFrames ?? [],
+      },
+      null,
+      2
+    )
+  );
+  root.file(
+    'memory_metrics.json',
+    JSON.stringify(
+      {
+        samples: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, appMemoryMb: m.appMemoryMb, dalvikMemoryMb: m.dalvikMemoryMb, nativeMemoryMb: m.nativeMemoryMb, heapUsedMb: m.heapUsedMb, gcCount: m.gcCount })),
+        memoryByComponent: session.memoryByComponent ?? [],
+      },
+      null,
+      2
+    )
+  );
+  root.file(
+    'battery_metrics.json',
+    JSON.stringify(
+      session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, batteryPercent: m.batteryPercent, batteryTempC: m.batteryTempC, thermalState: m.thermalState, chargingState: m.chargingState, energyScore: m.energyScore })),
+      null,
+      2
+    )
+  );
+  root.file(
+    'network_metrics.json',
+    JSON.stringify(
+      {
+        throughput: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, networkType: m.networkType, networkSpeedMbps: m.networkSpeedMbps, networkUploadKb: m.networkUploadKb, networkDownloadKb: m.networkDownloadKb })),
+        apis: session.apis,
+      },
+      null,
+      2
+    )
+  );
+  root.file(
+    'ui_metrics.json',
+    JSON.stringify(
+      {
+        frames: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, fps: m.fps, renderJanks: m.renderJanks, layoutMeasureMs: m.layoutMeasureMs, drawTimeMs: m.drawTimeMs, animationsMs: m.animationsMs, activeScreen: m.activeScreen })),
+        screens: session.screens,
+      },
+      null,
+      2
+    )
+  );
+  root.file('storage_metrics.json', JSON.stringify({ summary: session.storageSummary ?? null, dbQueries: session.dbQueries ?? [] }, null, 2));
+  root.file('logs.json', JSON.stringify(session.logs, null, 2));
+  root.file('errors.json', JSON.stringify(session.alerts, null, 2));
+  root.file('crashes.json', JSON.stringify(session.crashes, null, 2));
+  root.file('traces.json', JSON.stringify({ userJourneys: session.userJourneys ?? [], distributedTraces: session.distributedTraces ?? [], perfettoTrace: session.perfettoTrace ?? null }, null, 2));
+  root.file('perfetto_trace.json', exportPerfettoChromeTraceJson(session));
+  root.file(
+    'events.json',
+    JSON.stringify(
+      { marks: session.marks, lifecycleEvents: session.lifecycleEvents ?? [], systemEvents: session.systemEvents ?? [], hardwareInteractions: session.hardwareInteractions ?? [] },
+      null,
+      2
+    )
+  );
   root.file('diagnostics.json', JSON.stringify({
+    performanceScore: computeAppPerformanceScore(session),
     memoryLeak: detectMemoryLeak(session.metrics),
     incident: correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks),
     sdkBudgets: evaluateSdkBudgets(session.sdks),
@@ -350,6 +464,34 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
   );
 
   return zip.generateAsync({ type: 'blob' });
+}
+
+export async function encryptSessionJson(plainJson: string, passphrase: string): Promise<string> {
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, enc.encode(plainJson));
+  const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  return JSON.stringify(
+    {
+      format: 'mpidp-aes-gcm-v1',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 100000,
+      saltB64: toB64(salt),
+      ivB64: toB64(iv),
+      ciphertextB64: toB64(new Uint8Array(cipherBuf)),
+    },
+    null,
+    2
+  );
 }
 
 export function triggerDownload(filename: string, content: Blob | string, mimeType = 'text/plain;charset=utf-8'): void {

@@ -1,18 +1,26 @@
 import { useState } from 'react';
-import { Archive, Download, FileCode2, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { Archive, Download, FileCode2, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react';
 import { computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets } from '../lib/analytics';
-import { buildCsvBundle, buildStandaloneHtmlReport, buildZipDiagnosticBundle, triggerDownload } from '../lib/exporters';
+import {
+  buildCsvBundle,
+  buildStandaloneHtmlReport,
+  buildZipDiagnosticBundle,
+  encryptSessionJson,
+  triggerDownload,
+} from '../lib/exporters';
 import type { SessionData } from '../lib/types';
 
 interface ReportsExportViewProps {
   session: SessionData;
   sessions: SessionData[];
+  encryptLocalExports: boolean;
 }
 
-export function ReportsExportView({ session, sessions }: ReportsExportViewProps) {
+export function ReportsExportView({ session, sessions, encryptLocalExports }: ReportsExportViewProps) {
   const [compareId, setCompareId] = useState<string>(sessions.find((s) => s.sessionId !== session.sessionId)?.sessionId ?? '');
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [passphrase, setPassphrase] = useState('mpidp-local-vault-2026');
 
   const compareTarget = sessions.find((s) => s.sessionId === compareId) ?? null;
   const csvBundle = buildCsvBundle(session);
@@ -21,9 +29,22 @@ export function ReportsExportView({ session, sessions }: ReportsExportViewProps)
   const apiStats = computePercentiles(session.apis.map((a) => a.durationMs));
   const sdkBudgets = evaluateSdkBudgets(session.sdks);
 
-  const handleJsonExport = () => {
-    triggerDownload(`${session.sessionId}.json`, JSON.stringify(session, null, 2), 'application/json;charset=utf-8');
-    setExportStatus(`Exported ${session.sessionId}.json (${session.metrics.length} telemetry samples).`);
+  const handleJsonExport = async () => {
+    const raw = JSON.stringify(session, null, 2);
+    if (encryptLocalExports) {
+      const encrypted = await encryptSessionJson(raw, passphrase || 'mpidp-local-vault-2026');
+      triggerDownload(`${session.sessionId}.enc.json`, encrypted, 'application/json;charset=utf-8');
+      setExportStatus(`Exported AES-GCM encrypted archive ${session.sessionId}.enc.json.`);
+    } else {
+      triggerDownload(`${session.sessionId}.json`, raw, 'application/json;charset=utf-8');
+      setExportStatus(`Exported ${session.sessionId}.json (${session.metrics.length} telemetry samples).`);
+    }
+  };
+
+  const handleEncryptedExport = async () => {
+    const encrypted = await encryptSessionJson(JSON.stringify(session, null, 2), passphrase || 'mpidp-local-vault-2026');
+    triggerDownload(`${session.sessionId}.enc.json`, encrypted, 'application/json;charset=utf-8');
+    setExportStatus(`Exported PBKDF2 + AES-GCM encrypted diagnostic file (${session.sessionId}.enc.json).`);
   };
 
   const handleCsvExport = (filename: string) => {
@@ -165,17 +186,41 @@ export function ReportsExportView({ session, sessions }: ReportsExportViewProps)
               Versioned Session JSON
             </div>
             <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-              Schema v{session.schemaVersion} portable telemetry archive preserving timestamps, explicit units, capability flags, and trace IDs.
+              Schema v{session.schemaVersion} portable archive with explicit units &amp; AES-GCM password encryption option.
             </p>
+            <div className="mt-2.5 flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <label htmlFor="export-passphrase" className="sr-only">Encryption passphrase</label>
+              <input
+                id="export-passphrase"
+                type="password"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                placeholder="AES-GCM passphrase"
+                className="w-full rounded border border-slate-300 px-2 py-1 text-[11px] font-mono"
+              />
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={handleJsonExport}
-            className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Download JSON
-          </button>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={handleJsonExport}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {encryptLocalExports ? 'Encrypted JSON' : 'JSON'}
+            </button>
+            {!encryptLocalExports && (
+              <button
+                type="button"
+                onClick={handleEncryptedExport}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Lock className="h-3.5 w-3.5 text-slate-600" />
+                AES
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

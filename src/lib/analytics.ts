@@ -8,6 +8,7 @@ import type {
   LogEntry,
   MemoryLeakAssessment,
   MetricPoint,
+  PerformanceScoreWeights,
   SdkMetricRecord,
   SessionComparisonResult,
   SessionData,
@@ -491,4 +492,83 @@ export function analyzeUserJourney(steps: JourneyStepRecord[]): UserJourneyAnaly
     bottleneckStep,
   };
 }
+
+export interface PerformanceScoreResult {
+  score: number;
+  grade: 'Good' | 'Fair' | 'Poor';
+  breakdown: {
+    cpuScore: number;
+    memoryScore: number;
+    renderScore: number;
+    networkScore: number;
+    stabilityScore: number;
+  };
+}
+
+export const DEFAULT_SCORE_WEIGHTS: PerformanceScoreWeights = {
+  cpuWeight: 20,
+  memoryWeight: 20,
+  renderWeight: 25,
+  networkWeight: 20,
+  stabilityWeight: 15,
+};
+
+export function computeAppPerformanceScore(
+  session: SessionData,
+  weights: PerformanceScoreWeights = DEFAULT_SCORE_WEIGHTS
+): PerformanceScoreResult {
+  const pts = session.metrics;
+  const avgCpu = pts.length ? pts.reduce((s, p) => s + p.appCpuPercent, 0) / pts.length : 0;
+  const peakMem = pts.length ? Math.max(...pts.map((p) => p.appMemoryMb)) : 0;
+  const avgFps = pts.length ? pts.reduce((s, p) => s + p.fps, 0) / pts.length : 60;
+  const apiP95 = computePercentiles(session.apis.map((a) => a.durationMs)).p95;
+
+  const cpuScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avgCpu - 20) * 1.1)));
+  const memoryScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, peakMem - 350) * 0.14)));
+  const renderScore = Math.max(0, Math.min(100, Math.round((avgFps / 60) * 100)));
+  const networkScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, apiP95 - 500) * 0.018)));
+  const stabilityScore = Math.max(0, 100 - session.crashes.length * 35);
+
+  const totalW = Math.max(
+    1,
+    weights.cpuWeight + weights.memoryWeight + weights.renderWeight + weights.networkWeight + weights.stabilityWeight
+  );
+
+  const weighted =
+    (cpuScore * weights.cpuWeight +
+      memoryScore * weights.memoryWeight +
+      renderScore * weights.renderWeight +
+      networkScore * weights.networkWeight +
+      stabilityScore * weights.stabilityWeight) /
+    totalW;
+
+  const score = Math.round(weighted);
+  const grade: PerformanceScoreResult['grade'] = score >= 80 ? 'Good' : score >= 60 ? 'Fair' : 'Poor';
+
+  return {
+    score,
+    grade,
+    breakdown: { cpuScore, memoryScore, renderScore, networkScore, stabilityScore },
+  };
+}
+
+export function filterSessionsByRetention(
+  sessions: SessionData[],
+  retentionDays: number,
+  referenceNowIso = new Date().toISOString()
+): { kept: SessionData[]; purgedIds: string[] } {
+  const cutoffMs = Date.parse(referenceNowIso) - Math.max(1, retentionDays) * 86400 * 1000;
+  const kept: SessionData[] = [];
+  const purgedIds: string[] = [];
+  for (const s of sessions) {
+    const ts = Date.parse(s.startTime);
+    if (Number.isFinite(ts) && ts < cutoffMs) {
+      purgedIds.push(s.sessionId);
+    } else {
+      kept.push(s);
+    }
+  }
+  return { kept, purgedIds };
+}
+
 

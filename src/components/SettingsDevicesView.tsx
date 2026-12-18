@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Send, Shield, Smartphone, Sliders } from 'lucide-react';
+import { DEFAULT_SCORE_WEIGHTS } from '../lib/analytics';
 import type { DeviceInfo, SessionData, TelemetrySettings } from '../lib/types';
 
 interface SettingsDevicesViewProps {
@@ -7,6 +8,7 @@ interface SettingsDevicesViewProps {
   session: SessionData;
   settings: TelemetrySettings;
   onSaveSettings: (next: TelemetrySettings) => void;
+  onApplyRetention: () => Promise<{ purgedIds: string[]; keptCount: number }>;
   onIngestTestMetric: (payload: { appCpuPercent: number; appMemoryMb: number; fps: number; logMessage: string }) => Promise<{ maskedFieldsCount: number }>;
 }
 
@@ -15,10 +17,12 @@ export function SettingsDevicesView({
   session,
   settings,
   onSaveSettings,
+  onApplyRetention,
   onIngestTestMetric,
 }: SettingsDevicesViewProps) {
   const [draft, setDraft] = useState<TelemetrySettings>(settings);
   const [savedFlag, setSavedFlag] = useState(false);
+  const [retentionNotice, setRetentionNotice] = useState<string | null>(null);
 
   const [testCpu, setTestCpu] = useState('72');
   const [testMem, setTestMem] = useState('540');
@@ -26,6 +30,8 @@ export function SettingsDevicesView({
   const [testLog, setTestLog] = useState('hashuserid=usr_hash_9f83c2a1d7 Authorization: Bearer secret_jwt_token_123 otp=994120');
   const [ingestResult, setIngestResult] = useState<string | null>(null);
   const [copiedCurl, setCopiedCurl] = useState(false);
+
+  const weights = draft.scoreWeights ?? DEFAULT_SCORE_WEIGHTS;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +95,9 @@ export function SettingsDevicesView({
 
               <div className="font-mono tabular-nums text-slate-600">
                 {dev.cpuArchitecture} ({dev.cpuCores} cores) · RAM {dev.availableRamMb}/{dev.totalRamMb} MB · Storage {dev.usedStorageGb}/{dev.totalStorageGb} GB
+              </div>
+              <div className="font-mono tabular-nums text-slate-500 text-[11px]">
+                Battery Health {dev.batteryHealthPct ?? '—'}% ({dev.batteryCapacityMah ?? '—'} mAh) · Uptime {dev.uptimeSeconds ? `${Math.floor(dev.uptimeSeconds / 3600)}h` : 'N/A'}
               </div>
 
               <div className="border-t border-slate-100 pt-2 grid grid-cols-2 gap-1 text-[11px] font-mono">
@@ -231,7 +240,7 @@ export function SettingsDevicesView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-xs">
+          <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-xs">
             <div>
               <label htmlFor="cfg-batch-kb" className="block text-slate-600 mb-1">SDK Push Batch Size (KB)</label>
               <input
@@ -252,16 +261,72 @@ export function SettingsDevicesView({
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
               />
             </div>
+            <div>
+              <label htmlFor="cfg-retention-days" className="block text-slate-600 mb-1">Retention Window (days)</label>
+              <input
+                id="cfg-retention-days"
+                type="number"
+                min={1}
+                value={draft.retentionDays}
+                onChange={(e) => setDraft({ ...draft, retentionDays: Number(e.target.value) })}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
+              />
+            </div>
           </div>
 
-          <div className="pt-2">
+          <div className="border-t border-slate-100 pt-3 text-xs space-y-2">
+            <div className="font-semibold text-slate-800">Configurable App Performance Score Weights (%)</div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div>
+                <label htmlFor="w-cpu" className="block text-slate-500 mb-1">CPU</label>
+                <input id="w-cpu" type="number" value={weights.cpuWeight} onChange={(e) => setDraft({ ...draft, scoreWeights: { ...weights, cpuWeight: Number(e.target.value) } })} className="w-full rounded border border-slate-300 px-2 py-1 font-mono" />
+              </div>
+              <div>
+                <label htmlFor="w-mem" className="block text-slate-500 mb-1">Memory</label>
+                <input id="w-mem" type="number" value={weights.memoryWeight} onChange={(e) => setDraft({ ...draft, scoreWeights: { ...weights, memoryWeight: Number(e.target.value) } })} className="w-full rounded border border-slate-300 px-2 py-1 font-mono" />
+              </div>
+              <div>
+                <label htmlFor="w-ren" className="block text-slate-500 mb-1">Render</label>
+                <input id="w-ren" type="number" value={weights.renderWeight} onChange={(e) => setDraft({ ...draft, scoreWeights: { ...weights, renderWeight: Number(e.target.value) } })} className="w-full rounded border border-slate-300 px-2 py-1 font-mono" />
+              </div>
+              <div>
+                <label htmlFor="w-net" className="block text-slate-500 mb-1">Network</label>
+                <input id="w-net" type="number" value={weights.networkWeight} onChange={(e) => setDraft({ ...draft, scoreWeights: { ...weights, networkWeight: Number(e.target.value) } })} className="w-full rounded border border-slate-300 px-2 py-1 font-mono" />
+              </div>
+              <div>
+                <label htmlFor="w-stb" className="block text-slate-500 mb-1">Stability</label>
+                <input id="w-stb" type="number" value={weights.stabilityWeight} onChange={(e) => setDraft({ ...draft, scoreWeights: { ...weights, stabilityWeight: Number(e.target.value) } })} className="w-full rounded border border-slate-300 px-2 py-1 font-mono" />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
             >
-              Save Thresholds &amp; Collection Rules
+              Save Thresholds &amp; Score Weights
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await onApplyRetention();
+                setRetentionNotice(
+                  res.purgedIds.length > 0
+                    ? `Purged ${res.purgedIds.length} expired session(s); ${res.keptCount} active sessions kept.`
+                    : `Retention verified: all ${res.keptCount} sessions are within the ${draft.retentionDays}-day window.`
+                );
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            >
+              Apply {draft.retentionDays}d Retention Policy
             </button>
           </div>
+          {retentionNotice && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              {retentionNotice}
+            </div>
+          )}
         </div>
 
         {/* Security, Privacy & Audit Trail */}

@@ -1,3 +1,5 @@
+import { DEFAULT_SCORE_WEIGHTS } from './analytics';
+import { generatePerfettoTraceForScenario } from './perfetto';
 import type {
   DeviceInfo,
   MetricPoint,
@@ -14,6 +16,7 @@ export const DEFAULT_SETTINGS: TelemetrySettings = {
   maskSensitiveData: true,
   disableScreenshots: false,
   encryptLocalExports: false,
+  scoreWeights: DEFAULT_SCORE_WEIGHTS,
   thresholds: {
     appCpuWarn: 60,
     appCpuCrit: 85,
@@ -66,6 +69,9 @@ export const SEED_DEVICES: DeviceInfo[] = [
     usedStorageGb: 118,
     connectionMode: 'USB / ADB',
     connected: true,
+    batteryHealthPct: 97,
+    batteryCapacityMah: 4700,
+    uptimeSeconds: 184200,
     capabilities: {
       deviceCpu: 'available',
       appCpu: 'available',
@@ -96,6 +102,9 @@ export const SEED_DEVICES: DeviceInfo[] = [
     usedStorageGb: 74,
     connectionMode: 'Wireless ADB',
     connected: true,
+    batteryHealthPct: 94,
+    batteryCapacityMah: 4000,
+    uptimeSeconds: 92400,
     capabilities: {
       deviceCpu: 'available',
       appCpu: 'available',
@@ -126,6 +135,9 @@ export const SEED_DEVICES: DeviceInfo[] = [
     usedStorageGb: 142,
     connectionMode: 'Apple Instruments / MetricKit',
     connected: false,
+    batteryHealthPct: 99,
+    batteryCapacityMah: 3582,
+    uptimeSeconds: 261000,
     capabilities: {
       deviceCpu: 'restricted',
       appCpu: 'available',
@@ -360,6 +372,8 @@ export const SEED_SESSIONS: SessionData[] = [
     samplingIntervalMs: 1000,
     monitoringOverheadCpuPct: 1.4,
     monitoringOverheadRamMb: 14.2,
+    authorizedConsent: true,
+    selectedCategories: ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'SDK', 'Database', 'Hardware', 'Traces'],
     device: SEED_DEVICES[0],
     application: {
       packageName: 'com.finbank.mobile',
@@ -371,6 +385,8 @@ export const SEED_SESSIONS: SessionData[] = [
       warmStartMs: 620,
       hotStartMs: 240,
       hashUserId: 'usr_hash_9f83c2a1d7',
+      crashFreeSessionsPct: 98.4,
+      crashFreeUsersPct: 99.1,
     },
     metrics: buildAndroidV520Points(),
     sdks: [
@@ -666,6 +682,8 @@ export const SEED_SESSIONS: SessionData[] = [
         appVersion: '5.2.0',
         deviceModel: 'Pixel 9 Pro',
         occurrences: 4,
+        symbolicated: true,
+        symbolFile: 'finbank-v5.2.0-mapping.txt (R8/ProGuard)',
         breadcrumbs: [
           '00:00:01.200 App Launch (NLI)',
           '00:00:09.400 Login POST /api/v2/auth/login-session (200)',
@@ -752,6 +770,48 @@ export const SEED_SESSIONS: SessionData[] = [
       { id: 'H4', symbol: 'javax.crypto.Cipher.doFinal(AES_GCM)', thread: 'pool-3-thread-2', selfCpuPercent: 9.8, totalCpuPercent: 11.4, sampleMs: 1120, category: 'Crypto' },
       { id: 'H5', symbol: 'okhttp3.internal.http2.Http2Stream.readBytes()', thread: 'okhttp-19', selfCpuPercent: 6.1, totalCpuPercent: 8.9, sampleMs: 790, category: 'Network' },
     ],
+    threadSamples: [
+      { tid: 18492, name: 'main-1', state: 'RUNNABLE', cpuPercent: 68.4, cpuTimeMs: 14200 },
+      { tid: 18510, name: 'rasp-worker', state: 'RUNNABLE', cpuPercent: 18.5, cpuTimeMs: 3920 },
+      { tid: 18541, name: 'pool-3-thread-2', state: 'RUNNABLE', cpuPercent: 11.4, cpuTimeMs: 2150 },
+      { tid: 18524, name: 'okhttp-19', state: 'TIMED_WAITING', cpuPercent: 8.9, cpuTimeMs: 1840 },
+      { tid: 18560, name: 'BioCatch-Sensor', state: 'TIMED_WAITING', cpuPercent: 2.1, cpuTimeMs: 680 },
+      { tid: 18590, name: 'Room-SQLite-IO', state: 'BLOCKED', cpuPercent: 3.4, cpuTimeMs: 910 },
+    ],
+    flameFrames: [
+      { id: 'FF_01', name: 'main-1::Looper.loop()', depth: 0, startPct: 0, widthPct: 62, selfMs: 310, totalMs: 9840, category: 'UI Thread' },
+      { id: 'FF_02', name: 'rasp-worker::run()', depth: 0, startPct: 62, widthPct: 22, selfMs: 420, totalMs: 3490, category: 'SDK' },
+      { id: 'FF_03', name: 'okhttp-19::RealCall.execute()', depth: 0, startPct: 84, widthPct: 16, selfMs: 190, totalMs: 2540, category: 'Network' },
+      { id: 'FF_04', name: 'Choreographer.doCallbacks()', depth: 1, startPct: 0, widthPct: 44, selfMs: 620, totalMs: 6980, category: 'UI Thread' },
+      { id: 'FF_05', name: 'DashboardViewModel.hydrate()', depth: 1, startPct: 44, widthPct: 18, selfMs: 390, totalMs: 2860, category: 'JSON/Parsing' },
+      { id: 'FF_06', name: 'IntegrityScanner.verifyNativeHooks()', depth: 1, startPct: 62, widthPct: 22, selfMs: 1940, totalMs: 3070, category: 'SDK' },
+      { id: 'FF_07', name: 'Http2Stream.readBytes()', depth: 1, startPct: 84, widthPct: 16, selfMs: 790, totalMs: 2350, category: 'Network' },
+      { id: 'FF_08', name: 'AemCardInflater.inflateSync()', depth: 2, startPct: 0, widthPct: 28, selfMs: 4180, totalMs: 4420, category: 'UI Thread' },
+      { id: 'FF_09', name: 'FundTransferFragment.renderConfirmationLottie()', depth: 2, startPct: 28, widthPct: 16, selfMs: 1640, totalMs: 1940, category: 'UI Thread' },
+      { id: 'FF_10', name: 'Gson.fromJson(AccountsSummary)', depth: 2, startPct: 44, widthPct: 18, selfMs: 2890, totalMs: 2890, category: 'JSON/Parsing' },
+      { id: 'FF_11', name: 'Cipher.doFinal(AES_GCM)', depth: 2, startPct: 62, widthPct: 11, selfMs: 1120, totalMs: 1120, category: 'Crypto' },
+    ],
+    memoryByComponent: [
+      { component: 'UI Bitmaps & AEM View Cache', allocatedMb: 248.4, retainedMb: 196.2, sharePct: 33.7 },
+      { component: 'Dashboard ViewModel & Ledger Objects', allocatedMb: 214.0, retainedMb: 168.5, sharePct: 29.1 },
+      { component: 'OkHttp Buffers & TLS / Native Heap', allocatedMb: 112.8, retainedMb: 84.0, sharePct: 15.3 },
+      { component: 'SQLite / Room Page Cache', allocatedMb: 86.0, retainedMb: 48.6, sharePct: 11.7 },
+      { component: 'Security SDKs (Lookout + RASP + BioCatch)', allocatedMb: 74.7, retainedMb: 60.2, sharePct: 10.2 },
+    ],
+    lifecycleEvents: [
+      { id: 'LC_01', timestamp: '2026-12-17T10:00:00.200Z', offsetMs: 200, event: 'Application.onCreate (Cold Start)', foreground: true, detail: 'Process spawned PID 18492 (1840ms)' },
+      { id: 'LC_02', timestamp: '2026-12-17T10:00:24.000Z', offsetMs: 24000, event: 'Activity.onResume (Dashboard)', foreground: true, detail: 'AEM offers & summary hydration active' },
+      { id: 'LC_03', timestamp: '2026-12-17T10:00:54.200Z', offsetMs: 54200, event: 'onTrimMemory(RUNNING_LOW)', foreground: true, detail: 'PSS reached 699 MB (+81% above baseline)' },
+      { id: 'LC_04', timestamp: '2026-12-17T10:01:02.000Z', offsetMs: 62000, event: 'onPause -> Background Sync', foreground: false, detail: '10KB/60s telemetry batch flush triggered' },
+      { id: 'LC_05', timestamp: '2026-12-17T10:01:06.000Z', offsetMs: 66000, event: 'Activity.onResume (Account Details)', foreground: true, detail: 'Returned to foreground' },
+    ],
+    systemEvents: [
+      { id: 'SYS_01', timestamp: '2026-12-17T10:00:00.500Z', offsetMs: 500, type: 'SCREEN_UNLOCK', detail: 'Display 120Hz VSync · Brightness 72%' },
+      { id: 'SYS_02', timestamp: '2026-12-17T10:00:54.200Z', offsetMs: 54200, type: 'LOW_MEMORY', detail: 'onTrimMemory(RUNNING_LOW) dispatched by ActivityManager' },
+      { id: 'SYS_03', timestamp: '2026-12-17T10:01:05.000Z', offsetMs: 65000, type: 'NETWORK_CHANGE', detail: 'Cellular handover 5G -> 4G (18.4 Mbps)' },
+      { id: 'SYS_04', timestamp: '2026-12-17T10:01:14.000Z', offsetMs: 74000, type: 'NETWORK_CHANGE', detail: 'Restored 5G NR carrier aggregation (112.5 Mbps)' },
+      { id: 'SYS_05', timestamp: '2026-12-17T10:01:28.000Z', offsetMs: 88000, type: 'THERMAL_CHANGE', detail: 'Battery thermistor crossed 37.0°C (serious)' },
+    ],
     storageSummary: {
       databaseSizeMb: 48.6,
       appStorageUsedMb: 284.2,
@@ -794,6 +854,7 @@ export const SEED_SESSIONS: SessionData[] = [
       { spanId: 'sp_07', parentSpanId: 'sp_06', traceId: 'tr_tx_006', service: 'core-ledger', operation: 'ImpsClearingHouseCommit (Timeout)', startOffsetMs: 86240, durationMs: 5000, status: 'error', screen: 'Fund Transfer' },
       { spanId: 'sp_08', parentSpanId: 'sp_05', traceId: 'tr_tx_006', service: 'mobile-ui', operation: 'renderConfirmationLottie (Main Thread Block)', startOffsetMs: 89722, durationMs: 2420, status: 'error', screen: 'Fund Transfer' },
     ],
+    perfettoTrace: generatePerfettoTraceForScenario(SEED_DEVICES[0], 'All Scenarios (Full Capture)', 'com.finbank.mobile', '5.2.0'),
     notes: 'Captured on Pixel 9 Pro (Android 15) during NLI launch, Login, Dashboard, Account Details, and Fund Transfer.',
   },
   {
@@ -807,6 +868,8 @@ export const SEED_SESSIONS: SessionData[] = [
     samplingIntervalMs: 1000,
     monitoringOverheadCpuPct: 1.2,
     monitoringOverheadRamMb: 12.8,
+    authorizedConsent: true,
+    selectedCategories: ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'SDK', 'Database', 'Hardware', 'Traces'],
     device: SEED_DEVICES[0],
     application: {
       packageName: 'com.finbank.mobile',
@@ -818,6 +881,8 @@ export const SEED_SESSIONS: SessionData[] = [
       warmStartMs: 490,
       hotStartMs: 190,
       hashUserId: 'usr_hash_9f83c2a1d7',
+      crashFreeSessionsPct: 99.9,
+      crashFreeUsersPct: 99.9,
     },
     metrics: buildBaselineV510Points(),
     sdks: [
@@ -846,6 +911,25 @@ export const SEED_SESSIONS: SessionData[] = [
     cpuHotspots: [
       { id: 'BH1', symbol: 'com.finbank.ui.dashboard.DashboardAdapter.onBindViewHolder()', thread: 'main-1', selfCpuPercent: 8.2, totalCpuPercent: 14.1, sampleMs: 920, category: 'UI Thread' },
     ],
+    threadSamples: [
+      { tid: 14210, name: 'main-1', state: 'RUNNABLE', cpuPercent: 14.1, cpuTimeMs: 920 },
+      { tid: 14232, name: 'okhttp-4', state: 'WAITING', cpuPercent: 3.8, cpuTimeMs: 310 },
+    ],
+    flameFrames: [
+      { id: 'BFF_01', name: 'main-1::DashboardAdapter.onBindViewHolder()', depth: 0, startPct: 0, widthPct: 70, selfMs: 540, totalMs: 920, category: 'UI Thread' },
+      { id: 'BFF_02', name: 'okhttp-4::RealCall.execute()', depth: 0, startPct: 70, widthPct: 30, selfMs: 310, totalMs: 310, category: 'Network' },
+    ],
+    memoryByComponent: [
+      { component: 'UI Bitmaps & Views', allocatedMb: 128.0, retainedMb: 96.4, sharePct: 37.6 },
+      { component: 'Dashboard ViewModel', allocatedMb: 108.0, retainedMb: 84.2, sharePct: 31.8 },
+      { component: 'Security SDKs + Room', allocatedMb: 104.0, retainedMb: 78.1, sharePct: 30.6 },
+    ],
+    lifecycleEvents: [
+      { id: 'BLC_01', timestamp: '2026-12-16T14:20:00.200Z', offsetMs: 200, event: 'Application.onCreate', foreground: true, detail: 'Cold start 1190ms' },
+    ],
+    systemEvents: [
+      { id: 'BSYS_01', timestamp: '2026-12-16T14:20:00.000Z', offsetMs: 0, type: 'CHARGING_STATE', detail: 'Discharging · Wi-Fi 145 Mbps' },
+    ],
     storageSummary: {
       databaseSizeMb: 36.2,
       appStorageUsedMb: 212.0,
@@ -872,6 +956,7 @@ export const SEED_SESSIONS: SessionData[] = [
       { spanId: 'bsp_01', parentSpanId: null, traceId: 'tr_base_02', service: 'mobile-ui', operation: 'DashboardFragment.onCreateView', startOffsetMs: 18000, durationMs: 1600, status: 'ok', screen: 'Dashboard' },
       { spanId: 'bsp_02', parentSpanId: 'bsp_01', traceId: 'tr_base_02', service: 'api-gateway', operation: 'GET /api/v2/dashboard/accounts-summary', startOffsetMs: 18200, durationMs: 780, status: 'ok', screen: 'Dashboard' },
     ],
+    perfettoTrace: generatePerfettoTraceForScenario(SEED_DEVICES[0], 'Cold Launch & SDK Init', 'com.finbank.mobile', '5.1.0'),
     notes: 'Clean baseline run on v5.1.0 prior to AEM rich card rollout.',
   },
   {
@@ -885,6 +970,8 @@ export const SEED_SESSIONS: SessionData[] = [
     samplingIntervalMs: 1000,
     monitoringOverheadCpuPct: 0.9,
     monitoringOverheadRamMb: 9.4,
+    authorizedConsent: true,
+    selectedCategories: ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'SDK', 'Database', 'Hardware', 'Traces'],
     device: SEED_DEVICES[2],
     application: {
       packageName: 'com.finbank.ios',
@@ -896,6 +983,8 @@ export const SEED_SESSIONS: SessionData[] = [
       warmStartMs: 410,
       hotStartMs: 155,
       hashUserId: 'usr_hash_4c11a88e02',
+      crashFreeSessionsPct: 99.6,
+      crashFreeUsersPct: 99.8,
     },
     metrics: buildIosV520Points(),
     sdks: [
@@ -917,6 +1006,25 @@ export const SEED_SESSIONS: SessionData[] = [
     alerts: [],
     cpuHotspots: [
       { id: 'IH1', symbol: 'FinBank.DashboardViewModel.decodeAccounts()', thread: 'com.apple.main-thread', selfCpuPercent: 11.4, totalCpuPercent: 19.2, sampleMs: 740, category: 'JSON/Parsing' },
+    ],
+    threadSamples: [
+      { tid: 4102, name: 'com.apple.main-thread', state: 'RUNNABLE', cpuPercent: 19.2, cpuTimeMs: 740 },
+      { tid: 4120, name: 'com.apple.NSURLSession-work', state: 'TIMED_WAITING', cpuPercent: 4.5, cpuTimeMs: 290 },
+    ],
+    flameFrames: [
+      { id: 'IFF_01', name: 'com.apple.main-thread::DashboardViewModel.decodeAccounts()', depth: 0, startPct: 0, widthPct: 75, selfMs: 740, totalMs: 740, category: 'JSON/Parsing' },
+      { id: 'IFF_02', name: 'NSURLSession::dataTask()', depth: 0, startPct: 75, widthPct: 25, selfMs: 290, totalMs: 290, category: 'Network' },
+    ],
+    memoryByComponent: [
+      { component: 'SwiftUI & UIKit Render Buffers (Native)', allocatedMb: 186.0, retainedMb: 142.0, sharePct: 54.0 },
+      { component: 'Foundation / Codable Buffers', allocatedMb: 96.0, retainedMb: 74.0, sharePct: 28.0 },
+      { component: 'CoreData / MetricKit Overhead', allocatedMb: 62.0, retainedMb: 44.0, sharePct: 18.0 },
+    ],
+    lifecycleEvents: [
+      { id: 'ILC_01', timestamp: '2026-12-16T16:05:00.200Z', offsetMs: 200, event: 'UIApplication.didFinishLaunching', foreground: true, detail: 'MetricKit & os_signpost attached' },
+    ],
+    systemEvents: [
+      { id: 'ISYS_01', timestamp: '2026-12-16T16:05:00.000Z', offsetMs: 0, type: 'SCREEN_UNLOCK', detail: 'ProMotion 120Hz · Wi-Fi 210 Mbps' },
     ],
     storageSummary: {
       databaseSizeMb: 29.4,
@@ -945,6 +1053,7 @@ export const SEED_SESSIONS: SessionData[] = [
       { spanId: 'isp_01', parentSpanId: null, traceId: 'tr_ios_01', service: 'mobile-ui', operation: 'DashboardView.body', startOffsetMs: 10000, durationMs: 1140, status: 'ok', screen: 'Dashboard' },
       { spanId: 'isp_02', parentSpanId: 'isp_01', traceId: 'tr_ios_01', service: 'api-gateway', operation: 'GET /api/v2/dashboard/accounts-summary', startOffsetMs: 10020, durationMs: 1120, status: 'ok', screen: 'Dashboard' },
     ],
+    perfettoTrace: generatePerfettoTraceForScenario(SEED_DEVICES[2], 'All Scenarios (Full Capture)', 'com.finbank.ios', '5.2.0'),
     notes: 'iOS sandbox capabilities accurately flagged as restricted/unavailable where OS prohibits cross-process inspection.',
   },
 ];

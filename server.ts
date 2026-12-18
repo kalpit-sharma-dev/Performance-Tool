@@ -3,7 +3,14 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_SETTINGS, SEED_DEVICES, SEED_SESSIONS } from './src/lib/seedSessions';
-import { sanitizeTelemetryText } from './src/lib/analytics';
+import {
+  computePercentiles,
+  correlateIncidentTimeline,
+  detectMemoryLeak,
+  evaluateSdkBudgets,
+  filterSessionsByRetention,
+  sanitizeTelemetryText,
+} from './src/lib/analytics';
 import type { LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -20,12 +27,50 @@ function ensureStorageReady(): void {
     fs.writeFileSync(SETTINGS_PATH, JSON.stringify(DEFAULT_SETTINGS, null, 2), 'utf-8');
   }
 
+  const seedMarker = path.join(CONFIG_DIR, '.seeded_v2');
   const existing = fs.readdirSync(SESSIONS_DIR).filter((name) => !name.startsWith('.'));
-  if (existing.length === 0) {
+  if (existing.length === 0 || !fs.existsSync(seedMarker)) {
     for (const session of SEED_SESSIONS) {
-      writeSessionToDisk(session);
+      const targetDir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'));
+      if (!fs.existsSync(targetDir)) {
+        writeSessionToDisk(session);
+      }
+    }
+    fs.writeFileSync(seedMarker, new Date().toISOString(), 'utf-8');
+  }
+}
+
+function backfillSessionFromSeed(parsed: SessionData): SessionData {
+  const seedMatch = SEED_SESSIONS.find((s) => s.sessionId === parsed.sessionId);
+  if (seedMatch) {
+    parsed.authorizedConsent ??= seedMatch.authorizedConsent;
+    parsed.selectedCategories ??= seedMatch.selectedCategories;
+    parsed.storageSummary ??= seedMatch.storageSummary;
+    parsed.dbQueries ??= seedMatch.dbQueries;
+    parsed.hardwareInteractions ??= seedMatch.hardwareInteractions;
+    parsed.userJourneys ??= seedMatch.userJourneys;
+    parsed.distributedTraces ??= seedMatch.distributedTraces;
+    parsed.perfettoTrace ??= seedMatch.perfettoTrace;
+    parsed.threadSamples ??= seedMatch.threadSamples;
+    parsed.flameFrames ??= seedMatch.flameFrames;
+    parsed.memoryByComponent ??= seedMatch.memoryByComponent;
+    parsed.lifecycleEvents ??= seedMatch.lifecycleEvents;
+    parsed.systemEvents ??= seedMatch.systemEvents;
+    parsed.device.batteryHealthPct ??= seedMatch.device.batteryHealthPct;
+    parsed.device.batteryCapacityMah ??= seedMatch.device.batteryCapacityMah;
+    parsed.device.uptimeSeconds ??= seedMatch.device.uptimeSeconds;
+    parsed.application.crashFreeSessionsPct ??= seedMatch.application.crashFreeSessionsPct;
+    parsed.application.crashFreeUsersPct ??= seedMatch.application.crashFreeUsersPct;
+    if (Array.isArray(parsed.crashes) && Array.isArray(seedMatch.crashes)) {
+      parsed.crashes = parsed.crashes.map((c, idx) => ({
+        ...seedMatch.crashes[idx],
+        ...c,
+        symbolicated: c.symbolicated ?? seedMatch.crashes[idx]?.symbolicated,
+        symbolFile: c.symbolFile ?? seedMatch.crashes[idx]?.symbolFile,
+      }));
     }
   }
+  return parsed;
 }
 
 function writeSessionToDisk(session: SessionData): void {
@@ -33,6 +78,156 @@ function writeSessionToDisk(session: SessionData): void {
   const dir = path.join(SESSIONS_DIR, safeId);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify(session, null, 2), 'utf-8');
+
+  // Section 9 local structured JSON artifacts
+  fs.writeFileSync(path.join(dir, 'device_info.json'), JSON.stringify(session.device, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(dir, 'app_info.json'), JSON.stringify(session.application, null, 2), 'utf-8');
+  fs.writeFileSync(
+    path.join(dir, 'cpu_metrics.json'),
+    JSON.stringify(
+      {
+        samples: session.metrics.map((m) => ({
+          timestamp: m.timestamp,
+          offsetMs: m.offsetMs,
+          appCpuPercent: m.appCpuPercent,
+          deviceCpuPercent: m.deviceCpuPercent,
+          threads: m.threads,
+        })),
+        hotspots: session.cpuHotspots,
+        threadSamples: session.threadSamples ?? [],
+        flameFrames: session.flameFrames ?? [],
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'memory_metrics.json'),
+    JSON.stringify(
+      {
+        samples: session.metrics.map((m) => ({
+          timestamp: m.timestamp,
+          offsetMs: m.offsetMs,
+          appMemoryMb: m.appMemoryMb,
+          deviceMemoryMb: m.deviceMemoryMb,
+          dalvikMemoryMb: m.dalvikMemoryMb,
+          nativeMemoryMb: m.nativeMemoryMb,
+          heapUsedMb: m.heapUsedMb,
+          heapAllocatedMb: m.heapAllocatedMb,
+          gcCount: m.gcCount,
+          gcPauseMs: m.gcPauseMs,
+        })),
+        memoryByComponent: session.memoryByComponent ?? [],
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'battery_metrics.json'),
+    JSON.stringify(
+      session.metrics.map((m) => ({
+        timestamp: m.timestamp,
+        offsetMs: m.offsetMs,
+        batteryPercent: m.batteryPercent,
+        batteryTempC: m.batteryTempC,
+        thermalState: m.thermalState,
+        chargingState: m.chargingState,
+        energyScore: m.energyScore,
+      })),
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'network_metrics.json'),
+    JSON.stringify(
+      {
+        throughput: session.metrics.map((m) => ({
+          timestamp: m.timestamp,
+          offsetMs: m.offsetMs,
+          networkType: m.networkType,
+          networkSpeedMbps: m.networkSpeedMbps,
+          networkUploadKb: m.networkUploadKb,
+          networkDownloadKb: m.networkDownloadKb,
+        })),
+        apis: session.apis,
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'ui_metrics.json'),
+    JSON.stringify(
+      {
+        frames: session.metrics.map((m) => ({
+          timestamp: m.timestamp,
+          offsetMs: m.offsetMs,
+          fps: m.fps,
+          renderJanks: m.renderJanks,
+          layoutMeasureMs: m.layoutMeasureMs,
+          drawTimeMs: m.drawTimeMs,
+          inputEventsMs: m.inputEventsMs,
+          animationsMs: m.animationsMs,
+          activeScreen: m.activeScreen,
+        })),
+        screens: session.screens,
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'storage_metrics.json'),
+    JSON.stringify({ summary: session.storageSummary ?? null, dbQueries: session.dbQueries ?? [] }, null, 2),
+    'utf-8'
+  );
+  fs.writeFileSync(path.join(dir, 'logs.json'), JSON.stringify(session.logs, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(dir, 'errors.json'), JSON.stringify(session.alerts, null, 2), 'utf-8');
+  fs.writeFileSync(path.join(dir, 'crashes.json'), JSON.stringify(session.crashes, null, 2), 'utf-8');
+  fs.writeFileSync(
+    path.join(dir, 'traces.json'),
+    JSON.stringify(
+      { userJourneys: session.userJourneys ?? [], distributedTraces: session.distributedTraces ?? [], perfettoTrace: session.perfettoTrace ?? null },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'events.json'),
+    JSON.stringify(
+      {
+        marks: session.marks,
+        lifecycleEvents: session.lifecycleEvents ?? [],
+        systemEvents: session.systemEvents ?? [],
+        hardwareInteractions: session.hardwareInteractions ?? [],
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'diagnostics.json'),
+    JSON.stringify(
+      {
+        memoryLeak: detectMemoryLeak(session.metrics),
+        incident: correlateIncidentTimeline(session.metrics, session.apis, session.logs, session.marks),
+        sdkBudgets: evaluateSdkBudgets(session.sdks),
+        apiPercentiles: computePercentiles(session.apis.map((a) => a.durationMs)),
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
 }
 
 function readAllSessionsFromDisk(): SessionData[] {
@@ -43,15 +238,7 @@ function readAllSessionsFromDisk(): SessionData[] {
     const file = path.join(SESSIONS_DIR, d, 'session.json');
     if (fs.existsSync(file)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
-        const seedMatch = SEED_SESSIONS.find((s) => s.sessionId === parsed.sessionId);
-        if (seedMatch) {
-          parsed.storageSummary ??= seedMatch.storageSummary;
-          parsed.dbQueries ??= seedMatch.dbQueries;
-          parsed.hardwareInteractions ??= seedMatch.hardwareInteractions;
-          parsed.userJourneys ??= seedMatch.userJourneys;
-          parsed.distributedTraces ??= seedMatch.distributedTraces;
-        }
+        const parsed = backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
         sessions.push(parsed);
       } catch {
         // Ignore malformed file
@@ -65,7 +252,9 @@ function readAllSessionsFromDisk(): SessionData[] {
 function readSettingsFromDisk(): TelemetrySettings {
   ensureStorageReady();
   try {
-    return JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8')) as TelemetrySettings;
+    const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8')) as TelemetrySettings;
+    parsed.scoreWeights ??= DEFAULT_SETTINGS.scoreWeights;
+    return parsed;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -104,7 +293,7 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Session not found' });
       return;
     }
-    res.json(JSON.parse(fs.readFileSync(file, 'utf-8')));
+    res.json(backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData));
   });
 
   app.post('/api/sessions', (req, res) => {
@@ -134,6 +323,32 @@ async function startServer(): Promise<void> {
     settings.auditLog = settings.auditLog.slice(0, 50);
     writeSettingsToDisk(settings);
     res.json({ deleted: true, sessionId: safeId });
+  });
+
+  app.post('/api/retention/purge', (_req, res) => {
+    const settings = readSettingsFromDisk();
+    const all = readAllSessionsFromDisk();
+    const { kept, purgedIds } = filterSessionsByRetention(all, settings.retentionDays);
+    for (const id of purgedIds) {
+      const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dir = path.join(SESSIONS_DIR, safeId);
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    settings.auditLog.unshift({
+      id: `AUD_${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      action: 'RETENTION_PURGE',
+      actor: 'developer@local',
+      detail:
+        purgedIds.length > 0
+          ? `Purged ${purgedIds.length} session(s) older than ${settings.retentionDays} days: ${purgedIds.join(', ')}`
+          : `Checked ${all.length} session(s) against ${settings.retentionDays}-day retention policy; 0 expired.`,
+    });
+    settings.auditLog = settings.auditLog.slice(0, 50);
+    writeSettingsToDisk(settings);
+    res.json({ purgedIds, keptCount: kept.length, auditLog: settings.auditLog });
   });
 
   app.get('/api/settings', (_req, res) => {

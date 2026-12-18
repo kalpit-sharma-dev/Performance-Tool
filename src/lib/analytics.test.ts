@@ -3,15 +3,23 @@ import assert from 'node:assert/strict';
 import {
   analyzeUserJourney,
   compareSessions,
+  computeAppPerformanceScore,
   computePercentiles,
   correlateIncidentTimeline,
   detectMemoryLeak,
   evaluatePointAlerts,
   evaluateSdkBudgets,
+  filterSessionsByRetention,
   formatOffsetTime,
   sanitizeTelemetryText,
   summarizeStorageQueries,
 } from './analytics';
+import {
+  executePerfettoSql,
+  exportPerfettoChromeTraceJson,
+  generatePerfettoTraceForScenario,
+} from './perfetto';
+import { SEED_DEVICES, SEED_SESSIONS } from './seedSessions';
 import type { AlertThresholdConfig, MetricPoint, SdkMetricRecord, SessionData } from './types';
 
 function makePoint(overrides: Partial<MetricPoint> = {}): MetricPoint {
@@ -302,4 +310,52 @@ test('analyzeUserJourney sums end-to-end duration and finds bottleneck step', ()
   assert.equal(summary.failedStepsCount, 1);
   assert.equal(summary.bottleneckStep?.stepName, 'Fund Transfer');
 });
+
+test('computeAppPerformanceScore produces lower score for degraded sessions and honors custom weights', () => {
+  const healthy = {
+    metrics: [makePoint({ appCpuPercent: 18, appMemoryMb: 310, fps: 59 })],
+    apis: [{ durationMs: 320 }],
+    crashes: [],
+  } as unknown as SessionData;
+  const degraded = {
+    metrics: [makePoint({ appCpuPercent: 95, appMemoryMb: 820, fps: 22 })],
+    apis: [{ durationMs: 5200 }],
+    crashes: [{ id: 'c1' }],
+  } as unknown as SessionData;
+
+  const hScore = computeAppPerformanceScore(healthy);
+  const dScore = computeAppPerformanceScore(degraded);
+  assert.ok(hScore.score >= 85);
+  assert.equal(hScore.grade, 'Good');
+  assert.ok(dScore.score < 50);
+  assert.equal(dScore.grade, 'Poor');
+});
+
+test('filterSessionsByRetention removes sessions older than retentionDays', () => {
+  const sOld = { sessionId: 'OLD', startTime: '2026-10-01T00:00:00Z' } as SessionData;
+  const sNew = { sessionId: 'NEW', startTime: '2026-12-16T00:00:00Z' } as SessionData;
+  const res = filterSessionsByRetention([sOld, sNew], 30, '2026-12-17T00:00:00Z');
+  assert.deepEqual(res.purgedIds, ['OLD']);
+  assert.equal(res.kept.length, 1);
+});
+
+test('Perfetto trace generator & SQL engine work across Android and iOS scenarios', () => {
+  const androidTrace = generatePerfettoTraceForScenario(SEED_DEVICES[0], 'All Scenarios (Full Capture)', 'com.finbank.mobile', '5.2.0');
+  const iosTrace = generatePerfettoTraceForScenario(SEED_DEVICES[2], 'UI Jank & 120Hz VSync', 'com.finbank.ios', '5.2.0');
+  assert.ok(androidTrace.engine.includes('Perfetto'));
+  assert.ok(iosTrace.engine.includes('os_signpost'));
+  assert.ok(androidTrace.schedSlices.length > 0 && iosTrace.schedSlices.length > 0);
+
+  const sqlRes = executePerfettoSql(
+    androidTrace,
+    "SELECT token, jankType, presentType FROM frame_timeline WHERE presentType != 'OnTime' ORDER BY token ASC LIMIT 10"
+  );
+  assert.equal(sqlRes.error, undefined);
+  assert.ok(sqlRes.rows.length > 0);
+  assert.ok(sqlRes.rows.every((r) => r.presentType !== 'OnTime'));
+
+  const exported = JSON.parse(exportPerfettoChromeTraceJson(SEED_SESSIONS[0])) as { traceEvents: unknown[] };
+  assert.ok(Array.isArray(exported.traceEvents) && exported.traceEvents.length > 10);
+});
+
 

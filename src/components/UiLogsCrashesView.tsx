@@ -31,6 +31,13 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
     triggerDownload(`${session.sessionId}_logs.csv`, bundle['logs.csv'], 'text/csv;charset=utf-8');
   };
 
+  const exportLogsTxt = () => {
+    const txt = session.logs
+      .map((l) => `[${l.timestamp}] [${l.level}] [${l.module}] (${l.threadId}/${l.traceId}) ${l.message}`)
+      .join('\n');
+    triggerDownload(`${session.sessionId}_logs.txt`, txt, 'text/plain;charset=utf-8');
+  };
+
   return (
     <div className="space-y-6">
       <div className="border-b border-slate-200 pb-4">
@@ -102,14 +109,24 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
                 Automatic PII / Token / OTP redaction active
               </p>
             </div>
-            <button
-              type="button"
-              onClick={exportLogsCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Logs CSV
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={exportLogsTxt}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                TXT
+              </button>
+              <button
+                type="button"
+                onClick={exportLogsCsv}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                CSV
+              </button>
+            </div>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -186,7 +203,7 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
         </div>
 
         {/* Crashes & ANRs */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <AlertOctagon className="h-4 w-4 text-red-600" />
@@ -195,12 +212,27 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
             <span className="text-xs font-mono tabular-nums text-slate-500">{session.crashes.length} captured</span>
           </div>
 
+          <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <div className="text-slate-500">Crash-Free Sessions</div>
+              <div className="mt-0.5 text-sm font-bold text-slate-900">
+                {(session.application.crashFreeSessionsPct ?? (session.crashes.length === 0 ? 100 : 98.4)).toFixed(1)}%
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+              <div className="text-slate-500">Crash-Free Users</div>
+              <div className="mt-0.5 text-sm font-bold text-slate-900">
+                {(session.application.crashFreeUsersPct ?? (session.crashes.length === 0 ? 100 : 99.1)).toFixed(1)}%
+              </div>
+            </div>
+          </div>
+
           {session.crashes.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-500">
+            <div className="py-10 text-center text-xs text-slate-500">
               100% crash-free session. No exceptions or ANRs detected.
             </div>
           ) : (
-            <div className="mt-3 space-y-4">
+            <div className="space-y-4">
               {session.crashes.map((crash) => (
                 <div key={crash.id} className="rounded-lg border border-slate-200 p-3.5 space-y-2.5 text-xs">
                   <div className="flex items-start justify-between gap-2">
@@ -209,11 +241,19 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
                       <span className="mx-1.5 text-slate-300">·</span>
                       <span className="font-semibold text-slate-900">{crash.title}</span>
                     </div>
-                    <span className="font-mono tabular-nums text-slate-500 shrink-0">{crash.occurrences}x</span>
+                    <span className="font-mono tabular-nums text-slate-500 shrink-0">{crash.occurrences}x · v{crash.appVersion}</span>
                   </div>
 
                   <div className="font-mono tabular-nums text-[11px] text-slate-600">
                     Screen: {crash.lastScreen} · Thread: {crash.threadName} · CPU: {crash.cpuAtCrash}% · RAM: {crash.ramAtCrashMb} MB · Net: {crash.networkState}
+                  </div>
+
+                  <div className="text-[11px] font-mono text-slate-600">
+                    Symbolication:{' '}
+                    <span className={crash.symbolicated ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                      {crash.symbolicated ? `Symbolicated (${crash.symbolFile ?? 'mapping.txt'})` : 'Pending dSYM / ProGuard mapping'}
+                    </span>
+                    {' · '}Device: {crash.deviceModel}
                   </div>
 
                   <pre className="overflow-x-auto rounded-md bg-slate-900 p-2.5 text-[11px] font-mono text-slate-100 leading-relaxed">

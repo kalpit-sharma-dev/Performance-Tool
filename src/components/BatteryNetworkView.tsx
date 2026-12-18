@@ -20,12 +20,19 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
   const apiPercentiles = computePercentiles(session.apis.map((a) => a.durationMs));
   const maxApiMs = Math.max(500, ...session.apis.map((a) => a.durationMs));
 
+  const formatUptime = (sec?: number) => {
+    if (!sec) return 'N/A';
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    return `${hrs}h ${mins}m`;
+  };
+
   return (
     <div className="space-y-6">
       <div className="border-b border-slate-200 pb-4">
         <h1 className="text-xl font-bold tracking-tight text-slate-900">Battery Power &amp; Network API Diagnostics</h1>
         <p className="mt-1 text-xs text-slate-500">
-          OS-honest energy attribution, thermal throttling telemetry, and sanitized API latency waterfall (P50 / P90 / P95 / P99)
+          OS-honest energy attribution, battery health &amp; capacity, thermal throttling, system events, and sanitized API latency waterfall
         </p>
       </div>
 
@@ -33,14 +40,17 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Battery Level &amp; Drain</span>
+            <span>Battery Level, Health &amp; Capacity</span>
             <BatteryCharging className="h-4 w-4 text-emerald-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
             {latest ? `${latest.batteryPercent.toFixed(1)}%` : 'N/A'}
+            <span className="ml-2 text-xs font-normal text-slate-500">
+              Health {session.device.batteryHealthPct ?? '—'}%
+            </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Session drain -{drainPct.toFixed(2)}% · State: {latest?.chargingState ?? 'discharging'}
+            Drain -{drainPct.toFixed(2)}% · {session.device.batteryCapacityMah ?? '—'} mAh · {latest?.chargingState ?? 'discharging'}
           </p>
         </div>
 
@@ -59,14 +69,14 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Battery &amp; Thermal Sensor</span>
+            <span>Thermal Sensor &amp; Uptime</span>
             <Thermometer className="h-4 w-4 text-orange-600" />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
             {maxTemp.toFixed(1)} °C <span className="text-xs font-normal text-slate-500">peak</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Current state: {latest?.thermalState ?? 'nominal'} ({session.device.capabilities.thermalState})
+            Thermal: {latest?.thermalState ?? 'nominal'} · Uptime {formatUptime(session.device.uptimeSeconds)}
           </p>
         </div>
 
@@ -97,8 +107,8 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
           <div className="space-y-3 text-xs">
             {[
               { label: 'CPU Execution & SDK Loops', pct: 44, color: 'bg-blue-600', note: 'Measured via CPU time & frequency state' },
-              { label: 'Cellular / Wi-Fi Radio Tail', pct: 27, color: 'bg-red-500', note: 'Driven by 6 API bursts & retries' },
-              { label: 'Display & GPU Compositor', pct: 21, color: 'bg-violet-600', note: 'Lottie / layout passes on Fund Transfer' },
+              { label: 'Cellular / Wi-Fi Radio Tail', pct: 27, color: 'bg-red-500', note: 'Driven by API bursts & retries' },
+              { label: 'Display & GPU Compositor', pct: 21, color: 'bg-violet-600', note: 'Layout passes & animations on Fund Transfer' },
               { label: 'Location / Wakelocks / Background', pct: 8, color: 'bg-emerald-600', note: 'BioCatch & telemetry 60s flush window' },
             ].map((row) => (
               <div key={row.label} className="space-y-1">
@@ -181,6 +191,29 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      {/* System Events & Radio Transitions Timeline */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="border-b border-slate-100 pb-3">
+          <h2 className="text-sm font-semibold text-slate-900">Device &amp; OS System Events Timeline</h2>
+          <p className="text-xs text-slate-500">Screen lock/unlock, network handovers, low-memory notifications, and thermal transitions</p>
+        </div>
+        <div className="mt-3 divide-y divide-slate-100 text-xs">
+          {(session.systemEvents ?? []).length === 0 ? (
+            <p className="py-4 text-slate-500">No system state transitions logged during this window.</p>
+          ) : (
+            (session.systemEvents ?? []).map((ev) => (
+              <div key={ev.id} className="py-2 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono font-semibold text-slate-900">{ev.type}</span>
+                  <span className="text-slate-600">{ev.detail}</span>
+                </div>
+                <span className="font-mono tabular-nums text-slate-400 shrink-0">{formatOffsetTime(ev.offsetMs)}</span>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

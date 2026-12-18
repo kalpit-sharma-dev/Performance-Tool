@@ -40,6 +40,9 @@ export interface DeviceInfo {
   usedStorageGb: number;
   connectionMode: 'USB / ADB' | 'Wireless ADB' | 'Apple Instruments / MetricKit' | 'SDK Telemetry';
   connected: boolean;
+  batteryHealthPct?: number;
+  batteryCapacityMah?: number;
+  uptimeSeconds?: number;
   capabilities: DeviceCapabilityMatrix;
 }
 
@@ -53,6 +56,8 @@ export interface ApplicationInfo {
   warmStartMs: number;
   hotStartMs: number;
   hashUserId: string;
+  crashFreeSessionsPct?: number;
+  crashFreeUsersPct?: number;
 }
 
 export interface MetricPoint {
@@ -165,6 +170,8 @@ export interface CrashRecord {
   appVersion: string;
   deviceModel: string;
   occurrences: number;
+  symbolicated?: boolean;
+  symbolFile?: string;
   breadcrumbs: string[];
 }
 
@@ -274,6 +281,14 @@ export interface AuditEntry {
   detail: string;
 }
 
+export interface PerformanceScoreWeights {
+  cpuWeight: number;
+  memoryWeight: number;
+  renderWeight: number;
+  networkWeight: number;
+  stabilityWeight: number;
+}
+
 export interface TelemetrySettings {
   samplingMode: SamplingMode;
   samplingIntervalMs: number;
@@ -283,6 +298,7 @@ export interface TelemetrySettings {
   maskSensitiveData: boolean;
   disableScreenshots: boolean;
   encryptLocalExports: boolean;
+  scoreWeights?: PerformanceScoreWeights;
   thresholds: AlertThresholdConfig;
   auditLog: AuditEntry[];
 }
@@ -356,6 +372,123 @@ export interface DistributedTraceSpan {
   screen: string;
 }
 
+export interface ThreadCpuSample {
+  tid: number;
+  name: string;
+  state: 'RUNNABLE' | 'WAITING' | 'TIMED_WAITING' | 'BLOCKED';
+  cpuPercent: number;
+  cpuTimeMs: number;
+}
+
+export interface FlameFrame {
+  id: string;
+  name: string;
+  depth: number;
+  startPct: number;
+  widthPct: number;
+  selfMs: number;
+  totalMs: number;
+  category: 'UI Thread' | 'SDK' | 'Network' | 'JSON/Parsing' | 'Crypto';
+}
+
+export interface MemoryComponentSlice {
+  component: string;
+  allocatedMb: number;
+  retainedMb: number;
+  sharePct: number;
+}
+
+export interface LifecycleEvent {
+  id: string;
+  timestamp: string;
+  offsetMs: number;
+  event: string;
+  foreground: boolean;
+  detail: string;
+}
+
+export interface SystemEventRecord {
+  id: string;
+  timestamp: string;
+  offsetMs: number;
+  type: 'SCREEN_UNLOCK' | 'SCREEN_LOCK' | 'NETWORK_CHANGE' | 'CHARGING_STATE' | 'LOW_MEMORY' | 'THERMAL_CHANGE';
+  detail: string;
+}
+
+export interface PerfettoSchedSlice {
+  id: string;
+  cpu: number;
+  startUs: number;
+  durUs: number;
+  tid: number;
+  threadName: string;
+  processName: string;
+  state: 'Running' | 'Runnable' | 'Sleeping' | 'Uninterruptible Sleep';
+  priority: number;
+}
+
+export interface PerfettoThreadSlice {
+  id: string;
+  trackName: string;
+  tid: number;
+  depth: number;
+  startUs: number;
+  durUs: number;
+  cpuTimeUs: number;
+  name: string;
+  category: 'UI/Choreographer' | 'RenderThread/Metal' | 'SDK' | 'Binder/XPC' | 'Database/IO' | 'Network' | 'GC';
+  args: Record<string, string | number | boolean>;
+}
+
+export interface PerfettoFrameTimeline {
+  token: number;
+  displayFrameToken: number;
+  startUs: number;
+  expectedEndUs: number;
+  actualEndUs: number;
+  layerName: string;
+  jankType: 'None' | 'AppDeadlineMissed' | 'SurfaceFlingerScheduling' | 'BufferStuffing' | 'CAMetalDrawableStall';
+  presentType: 'OnTime' | 'Late' | 'Dropped';
+}
+
+export interface PerfettoIpcTransaction {
+  id: string;
+  protocol: 'Binder' | 'XPC / Mach';
+  callerThread: string;
+  targetService: string;
+  method: string;
+  startUs: number;
+  durUs: number;
+  sync: boolean;
+  payloadBytes: number;
+}
+
+export interface PerfettoCounterTrack {
+  name: string;
+  unit: string;
+  source: 'ftrace' | 'heapprofd' | 'SurfaceFlinger' | 'os_signpost' | 'MetricKit';
+  points: Array<{ offsetUs: number; value: number }>;
+}
+
+export interface PerfettoTraceData {
+  traceId: string;
+  engine: 'Perfetto v47 (ftrace / atrace / heapprofd)' | 'Apple Instruments / os_signpost + MetricKit';
+  scenario:
+    | 'All Scenarios (Full Capture)'
+    | 'Cold Launch & SDK Init'
+    | 'UI Jank & 120Hz VSync'
+    | 'Memory Leak & heapprofd / VM'
+    | 'ANR / Watchdog Lock'
+    | 'Battery & Thermal Rails';
+  durationUs: number;
+  probesEnabled: string[];
+  schedSlices: PerfettoSchedSlice[];
+  threadSlices: PerfettoThreadSlice[];
+  frameTimeline: PerfettoFrameTimeline[];
+  ipcTransactions: PerfettoIpcTransaction[];
+  counters: PerfettoCounterTrack[];
+}
+
 export interface SessionData {
   schemaVersion: string;
   sessionId: string;
@@ -367,6 +500,8 @@ export interface SessionData {
   samplingIntervalMs: number;
   monitoringOverheadCpuPct: number;
   monitoringOverheadRamMb: number;
+  authorizedConsent?: boolean;
+  selectedCategories?: string[];
   device: DeviceInfo;
   application: ApplicationInfo;
   metrics: MetricPoint[];
@@ -378,11 +513,17 @@ export interface SessionData {
   marks: BookmarkMark[];
   alerts: AlertEvent[];
   cpuHotspots: CpuHotspotNode[];
+  threadSamples?: ThreadCpuSample[];
+  flameFrames?: FlameFrame[];
+  memoryByComponent?: MemoryComponentSlice[];
+  lifecycleEvents?: LifecycleEvent[];
+  systemEvents?: SystemEventRecord[];
   storageSummary?: StorageSummary;
   dbQueries?: StorageDbQueryRecord[];
   hardwareInteractions?: HardwareInteractionRecord[];
   userJourneys?: JourneyStepRecord[];
   distributedTraces?: DistributedTraceSpan[];
+  perfettoTrace?: PerfettoTraceData;
   notes: string;
 }
 

@@ -12,12 +12,18 @@ import {
   Zap,
   AlertOctagon,
   HardDriveUpload,
+  Plus,
+  Camera,
+  FileCode,
+  ShieldAlert,
 } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
-import type { MetricPoint, MetricSeriesKey, SessionData } from '../lib/types';
+import type { DeviceInfo, MetricPoint, MetricSeriesKey, SessionData } from '../lib/types';
 
 interface LiveProfilerViewProps {
   session: SessionData;
+  devices: DeviceInfo[];
+  disableScreenshots: boolean;
   isStreaming: boolean;
   onStartStream: () => void;
   onPauseStream: () => void;
@@ -26,6 +32,16 @@ interface LiveProfilerViewProps {
   onInjectWorkload: (kind: 'launch' | 'leak' | 'slow_api' | 'ui_freeze' | 'thermal' | 'offline') => void;
   onAddBookmark: (label: string, note: string) => void;
   onChangeSampling: (mode: 'low' | 'standard' | 'deep') => void;
+  onCreateSession: (payload: {
+    name: string;
+    deviceId: string;
+    appName: string;
+    packageName: string;
+    version: string;
+    categories: string[];
+    authorizedConsent: boolean;
+  }) => void;
+  onCaptureArtifact: (kind: 'screenshot' | 'system_trace') => { ok: boolean; message: string };
 }
 
 interface SeriesMeta {
@@ -67,8 +83,12 @@ const GROUPS: Array<{ name: SeriesMeta['group']; color: string }> = [
   { name: 'Energy', color: '#16A34A' },
 ];
 
+const AVAILABLE_CATEGORIES = ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'SDK', 'Database', 'Hardware', 'Traces'];
+
 export function LiveProfilerView({
   session,
+  devices,
+  disableScreenshots,
   isStreaming,
   onStartStream,
   onPauseStream,
@@ -77,6 +97,8 @@ export function LiveProfilerView({
   onInjectWorkload,
   onAddBookmark,
   onChangeSampling,
+  onCreateSession,
+  onCaptureArtifact,
 }: LiveProfilerViewProps) {
   const [enabledSeries, setEnabledSeries] = useState<Record<MetricSeriesKey, boolean>>({
     marks: true,
@@ -107,6 +129,17 @@ export function LiveProfilerView({
   const [bookmarkNote, setBookmarkNote] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [infoTip, setInfoTip] = useState<string | null>(null);
+  const [artifactNotice, setArtifactNotice] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // New Session modal / drawer state
+  const [showNewSession, setShowNewSession] = useState(false);
+  const [newName, setNewName] = useState('Pre-Release Regression Trace');
+  const [newDeviceId, setNewDeviceId] = useState(devices[0]?.deviceId ?? 'DEVICE_ANDROID_01');
+  const [newAppName, setNewAppName] = useState('FinBank Mobile');
+  const [newPkg, setNewPkg] = useState('com.finbank.mobile');
+  const [newVersion, setNewVersion] = useState('5.2.1');
+  const [newCategories, setNewCategories] = useState<string[]>(AVAILABLE_CATEGORIES);
+  const [consentChecked, setConsentChecked] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -258,6 +291,32 @@ export function LiveProfilerView({
               </button>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setShowNewSession((s) => !s)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5 text-blue-600" />
+            New Session
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setArtifactNotice(onCaptureArtifact('screenshot'))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Camera className="h-3.5 w-3.5 text-slate-600" />
+            {disableScreenshots ? 'Screenshot (Blocked)' : 'Capture Screenshot'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setArtifactNotice(onCaptureArtifact('system_trace'))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileCode className="h-3.5 w-3.5 text-violet-600" />
+            System Trace ({session.device.osName === 'iOS' ? 'Signpost' : 'Perfetto'})
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -297,6 +356,124 @@ export function LiveProfilerView({
         </div>
       </div>
 
+      {artifactNotice && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium ${
+            artifactNotice.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {!artifactNotice.ok && <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />}
+            {artifactNotice.message}
+          </span>
+          <button type="button" onClick={() => setArtifactNotice(null)} className="text-[11px] underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {showNewSession && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!consentChecked) return;
+            onCreateSession({
+              name: newName.trim() || 'Authorized Profiling Session',
+              deviceId: newDeviceId,
+              appName: newAppName.trim() || 'FinBank Mobile',
+              packageName: newPkg.trim() || 'com.finbank.mobile',
+              version: newVersion.trim() || '5.2.1',
+              categories: newCategories,
+              authorizedConsent: consentChecked,
+            });
+            setShowNewSession(false);
+            setConsentChecked(false);
+            setZoomRange(null);
+          }}
+          className="rounded-xl border border-blue-200 bg-white p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Create Authorized Monitoring Session</h2>
+              <p className="text-xs text-slate-500">Select connected device, target build, metric categories, and confirm testing authorization</p>
+            </div>
+            <button type="button" onClick={() => setShowNewSession(false)} className="text-xs text-slate-500 hover:text-slate-800">
+              Cancel
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 text-xs">
+            <div>
+              <label htmlFor="ns-name" className="block text-slate-600 mb-1">Session Name</label>
+              <input id="ns-name" type="text" value={newName} onChange={(e) => setNewName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" />
+            </div>
+            <div>
+              <label htmlFor="ns-device" className="block text-slate-600 mb-1">Target Device</label>
+              <select id="ns-device" value={newDeviceId} onChange={(e) => setNewDeviceId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+                {devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.manufacturer} {d.model} ({d.osName} {d.osVersion})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ns-pkg" className="block text-slate-600 mb-1">App Package</label>
+              <input id="ns-pkg" type="text" value={newPkg} onChange={(e) => setNewPkg(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label htmlFor="ns-ver" className="block text-slate-600 mb-1">App Version</label>
+              <input id="ns-ver" type="text" value={newVersion} onChange={(e) => setNewVersion(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
+            </div>
+          </div>
+
+          <div className="text-xs">
+            <div className="text-slate-600 mb-1.5 font-medium">Enabled Telemetry Categories</div>
+            <div className="flex flex-wrap gap-3">
+              {AVAILABLE_CATEGORIES.map((cat) => {
+                const checked = newCategories.includes(cat);
+                return (
+                  <label key={cat} className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setNewCategories((prev) =>
+                          prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                        )
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>{cat}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
+            <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-800">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => setConsentChecked(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              <span>Explicit device-owner consent &amp; authorized diagnostics scope confirmed (no silent monitoring)</span>
+            </label>
+            <button
+              type="submit"
+              disabled={!consentChecked}
+              className={`rounded-lg px-4 py-2 text-xs font-semibold text-white whitespace-nowrap ${
+                consentChecked ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-300 cursor-not-allowed'
+              }`}
+            >
+              Initialize Session
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Main Chart + Metric Tree Selector Grid */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-start">
         {/* Left/Center Synchronized Multi-Axis Chart */}
@@ -317,10 +494,6 @@ export function LiveProfilerView({
                 <span>Samples: {visiblePoints.length}</span>
                 <span>Screen: {activePoint?.activeScreen ?? '—'}</span>
               </div>
-            </div>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
-              <span>Scales: CPU 0–700% · Memory 0–1200 MB · Render 0–65 FPS / 140 Janks</span>
-              <span>Network 0–600 KB/s · Energy 0–900 pts</span>
             </div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
               <span>Scales: CPU 0–700% · Memory 0–1200 MB · Render 0–65 FPS / 140 Janks</span>
