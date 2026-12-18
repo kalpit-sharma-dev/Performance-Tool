@@ -45,21 +45,24 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
   const selected = scan?.devices.find((device) => device.deviceId === serial);
 
   const loadApps = async (nextSerial: string) => {
-    if (!nextSerial || selected?.osName === 'iOS') {
+    if (!nextSerial) {
       setApps([]);
       return;
     }
+    const platform = selected?.osName === 'iOS' ? 'ios' : 'android';
     setBusy('Reading installed apps');
     try {
-      const res = await fetch(`/api/devices/${encodeURIComponent(nextSerial)}/apps`);
+      const res = await fetch(`/api/devices/${encodeURIComponent(nextSerial)}/apps?platform=${platform}`);
       const body = (await res.json()) as { apps?: Array<{ packageName: string; versionName: string }>; error?: string };
       if (!res.ok) {
         setMessage(body.error || 'Could not list packages');
         setApps([]);
         return;
       }
-      setApps(body.apps ?? []);
-      setPackageName(body.apps?.[0]?.packageName ?? '');
+      const listed = body.apps ?? [];
+      setApps(listed);
+      setPackageName((current) => current || listed[0]?.packageName || '');
+      setMessage(listed.length ? `${listed.length} apps. Choose one from the list.` : 'The device returned no packages.');
     } catch {
       setMessage('Could not list packages.');
     } finally {
@@ -183,20 +186,24 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
         </label>
         <label className="block md:col-span-2">
           <span className="mb-1 block text-slate-600">Application package</span>
+          <select
+            value={apps.some((app) => app.packageName === packageName) ? packageName : ''}
+            onChange={(event) => setPackageName(event.target.value)}
+            className="mb-2 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+          >
+            <option value="">{apps.length === 0 ? 'Load apps to fill this list' : 'Choose an app'}</option>
+            {apps.map((app) => (
+              <option key={app.packageName} value={app.packageName}>
+                {app.versionName ? `${app.packageName} · ${app.versionName}` : app.packageName}
+              </option>
+            ))}
+          </select>
           <input
             value={packageName}
             onChange={(event) => setPackageName(event.target.value)}
-            list="profile-packages"
-            placeholder="com.example.mobile"
+            placeholder="or type a package name"
             className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
           />
-          <datalist id="profile-packages">
-            {apps.map((app) => (
-              <option key={app.packageName} value={app.packageName}>
-                {app.versionName}
-              </option>
-            ))}
-          </datalist>
         </label>
         <div className="flex items-end">
           <button

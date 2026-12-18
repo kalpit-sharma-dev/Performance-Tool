@@ -17,6 +17,7 @@ import {
   parseAndroidOsFacts,
   parseAdbDevices,
   parseAndroidSample,
+  parsePmPackageList,
   parseCpuCoreCount,
   parseDfKilobytes,
   parseGetprop,
@@ -307,16 +308,20 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
 
 export async function listAndroidPackages(serial: string): Promise<Array<{ packageName: string; versionName: string }>> {
   const safeSerial = assertId(serial, 'serial');
-  const listed = await adbShell(safeSerial, 'pm list packages -3');
-  const packages = [...String(listed).matchAll(/^package:(\S+)/gm)].map((match) => match[1]);
-  const apps: Array<{ packageName: string; versionName: string }> = [];
-  for (const packageName of packages.slice(0, 40)) {
-    if (!/^[A-Za-z][\w.]*$/.test(packageName)) continue;
-    const dumped = await adbShell(safeSerial, `dumpsys package ${packageName} | grep -m 1 versionName`);
-    const version = dumped.match(/versionName=(\S+)/)?.[1] ?? '';
-    apps.push({ packageName, versionName: version });
+  const attempts = ['pm list packages -3', 'cmd package list packages -3', 'pm list packages'];
+  let lastError = 'No packages were returned';
+  for (const command of attempts) {
+    try {
+      const listed = await adbShell(safeSerial, command, 20000);
+      const packages = parsePmPackageList(listed);
+      if (packages.length > 0) {
+        return packages.map((packageName) => ({ packageName, versionName: '' }));
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : lastError;
+    }
   }
-  return apps;
+  throw new Error(lastError);
 }
 
 function blankSession(input: {
@@ -1085,8 +1090,13 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
   const device = scanned.devices.find((item) => item.deviceId === serial && item.osName === 'Android');
   if (!device) throw new Error(scanned.notes[0] || `Android device ${serial} is not connected`);
 
-  const versionDump = await adbShell(serial, `dumpsys package ${packageName} | grep -m 1 versionName`);
-  const versionName = versionDump.match(/versionName=(\S+)/)?.[1] || input.version || 'unknown';
+  let versionName = input.version || 'unknown';
+  try {
+    const versionDump = await adbShell(serial, `dumpsys package ${packageName} | grep -m 1 versionName`);
+    versionName = versionDump.match(/versionName=(\S+)/)?.[1] || versionName;
+  } catch {
+    // A missing version line must not block the profile. The package name is enough to sample.
+  }
   const settings = requireStore().readSettings();
   const samplingMode = input.samplingMode ?? settings.samplingMode;
   const session = blankSession({

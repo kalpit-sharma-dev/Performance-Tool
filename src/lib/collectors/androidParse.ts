@@ -57,6 +57,22 @@ function kbToMb(kb: number): number {
   return round(kb / 1024);
 }
 
+/** Package names from `pm list packages`. Version text and blank lines are ignored. */
+export function parsePmPackageList(text: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split(/\n/)) {
+    const match = line.trim().match(/^package:([A-Za-z][\w.]*)/);
+    if (!match) continue;
+    const name = match[1];
+    if (!name.includes('.') || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  names.sort((a, b) => a.localeCompare(b));
+  return names;
+}
+
 export function parseAdbDevices(text: string): Array<{
   serial: string;
   state: 'device' | 'unauthorized' | 'offline' | 'unknown';

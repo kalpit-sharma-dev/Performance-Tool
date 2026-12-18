@@ -331,9 +331,13 @@ async function startServer(): Promise<void> {
 
   app.get('/api/devices/:serial/apps', async (req, res) => {
     try {
-      const scanned = await scanHostDevices();
-      const device = scanned.devices.find((item) => item.deviceId === req.params.serial);
-      const apps = device?.osName === 'iOS' ? await listIosApps(req.params.serial) : await listAndroidPackages(req.params.serial);
+      const platform = String(req.query.platform ?? '');
+      let osName = platform === 'ios' ? 'iOS' : platform === 'android' ? 'Android' : '';
+      if (!osName) {
+        const scanned = await scanHostDevices();
+        osName = scanned.devices.find((item) => item.deviceId === req.params.serial)?.osName ?? 'Android';
+      }
+      const apps = osName === 'iOS' ? await listIosApps(req.params.serial) : await listAndroidPackages(req.params.serial);
       res.json({ apps });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to list apps' });

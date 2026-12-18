@@ -39,7 +39,7 @@ This is where a capture starts.
 
 - **Refresh devices** calls `GET /api/devices`
 - Pick a connected device
-- On Android, **Load apps** fills the package list from the device. You can also type a package name
+- On Android, **Load apps** fills a dropdown from one `pm list packages` call. Pick an app there, or type a package name. A missing version line does not empty the list
 - Check **This device is authorized for profiling**
 - **Start device profile** begins sampling
 - **Replay sample capture** runs the recorded Android dumps through the same parser. It is labeled as a capture replay, not as a live phone

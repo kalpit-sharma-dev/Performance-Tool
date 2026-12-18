@@ -5,6 +5,7 @@ import {
   parseAndroidOsFacts,
   parseAdbDevices,
   parseAndroidSample,
+  parsePmPackageList,
   parseGfxinfo,
   parseCpuinfo,
   parseCpuThreads,
@@ -21,6 +22,16 @@ test('marked adb sections still split when Windows adb returns CRLF', () => {
   const sections = splitMarkedSections(blob);
   assert.equal(sections.CPUINFO.trim(), 'cpu line');
   assert.equal(sections.MEMINFO.trim(), 'mem line');
+});
+
+test('pm package list keeps package names and ignores version text', () => {
+  const names = parsePmPackageList(`package:com.google.android.apps.translate
+package:com.example.mobile versionCode:12
+WARNING: skipped
+package:com.example.mobile
+package:not-a-name
+`);
+  assert.deepEqual(names, ['com.example.mobile', 'com.google.android.apps.translate']);
 });
 
 test('adb device list keeps unauthorized devices out of the connected set', () => {
