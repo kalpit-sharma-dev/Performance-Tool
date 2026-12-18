@@ -28,7 +28,7 @@ import {
   splitMarkedSections,
 } from './androidParse';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
-import { attachProfileStore, joinShellScript, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
+import { androidCoreScript, androidDetailScript, androidExtraScript, attachProfileStore, joinShellScript, launchCpuFromBlob, launchCpuScript, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
 import { buildReplaySample, expectedReplayPoint } from './replayCapture';
 
 test('marked adb sections still split when Windows adb returns CRLF', () => {
@@ -446,4 +446,66 @@ test('a janky profile row names the stage that took the most time', () => {
   assert.equal(gfx.jankFrames[0].drawMs, 30);
   assert.match(gfx.jankFrames[0].cause, /Recording draw commands took 30\.0 ms/);
   assert.ok(gfx.jankFrames[0].overByMs > 0);
+});
+
+test('the live sample reads memory and battery before the slow dumps', () => {
+  const script = joinShellScript(androidCoreScript('com.hdfcbank.mb'));
+  assert.equal(script.includes('/proc/[0-9]*'), false);
+  assert.ok(script.indexOf('---MEMINFO---') > 0);
+  assert.ok(script.indexOf('---MEMINFO---') < script.indexOf('---BATTERY---'));
+  assert.equal(script.includes('cpuinfo'), false);
+  assert.equal(script.includes('framestats'), false);
+  assert.equal(script.includes('netstats'), false);
+  const detail = joinShellScript(androidDetailScript('com.hdfcbank.mb'));
+  assert.equal(detail.includes('/proc/[0-9]*'), false);
+  assert.ok(detail.includes('pidof com.hdfcbank.mb'));
+  assert.ok(detail.includes('dumpsys cpuinfo'));
+  assert.equal(detail.includes('framestats'), false);
+  const extra = joinShellScript(androidExtraScript('com.hdfcbank.mb'));
+  assert.ok(extra.includes('framestats'));
+  assert.ok(extra.includes('---GFXFRAMES---'));
+  assert.equal(launchCpuScript('com.hdfcbank.mb').includes('/proc/[0-9]*'), false);
+});
+
+test('launch CPU uses dumpsys when the process list is hidden', () => {
+  const reading = launchCpuFromBlob(
+    `
+---STAT1---
+cpu 10 0 0 90 0 0 0 0
+---APP1---
+PID:
+---STAT2---
+cpu 20 0 0 180 0 0 0 0
+---APP2---
+PID:
+---CPUINFO---
+12% 4321/com.hdfcbank.mb: 12% user + 0% kernel
+40% TOTAL: 20% user + 20% kernel
+---HOST---
+DEVTHREADS:100
+CLK:100
+`,
+    'com.hdfcbank.mb',
+    'during'
+  );
+  assert.equal(reading.appRunning, true);
+  assert.equal(reading.appCpuPercent, 12);
+  assert.equal(reading.deviceCpuPercent, 10);
+});
+
+test('device memory alone is enough to keep a live sample', () => {
+  const raw = buildReplaySample(0);
+  raw.cpuinfo = '';
+  raw.procStat = '';
+  raw.prevProcStat = null;
+  raw.appStat = '';
+  raw.prevAppTicks = null;
+  raw.battery = '';
+  raw.meminfo = '';
+  raw.procMeminfo = 'MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\n';
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.deviceMemoryMb, 3906.25);
+  assert.equal(parsed.point.appCpuPercent, null);
 });

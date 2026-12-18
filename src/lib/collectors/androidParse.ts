@@ -952,7 +952,13 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
   const perCore = perCorePercent(raw.prevProcStat, raw.procStat);
   if (!perCore) warnings.push('Per-core CPU needs two /proc/stat samples; this sample has no delta');
 
-  if (appCpuPercent === null && memory.appPssMb === null && battery.level === null) {
+  const hasReading =
+    appCpuPercent != null ||
+    deviceCpuPercent != null ||
+    memory.appPssMb != null ||
+    memory.deviceUsedMb != null ||
+    battery.level != null;
+  if (!hasReading) {
     return { ok: false, warnings };
   }
 

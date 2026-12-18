@@ -329,6 +329,11 @@ export function LiveProfilerView({
 
   // New Session modal / drawer state
   const connectedDevices = devices.filter((device) => device.connected);
+  const platformNotes = deviceNotes.filter((note) => {
+    if (session.collectionSource === 'adb') return !/idevice|libimobiledevice|Xcode|pymobiledevice|iPhone/i.test(note);
+    if (session.collectionSource === 'ios') return !/\badb\b|Android platform-tools/i.test(note);
+    return true;
+  });
   const [showNewSession, setShowNewSession] = useState(false);
   const [newName, setNewName] = useState('Pre-Release Regression Trace');
   const [newDeviceId, setNewDeviceId] = useState(connectedDevices[0]?.deviceId ?? '');
@@ -545,8 +550,8 @@ export function LiveProfilerView({
       {streamNotice && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">{streamNotice}</div>
       )}
-      {deviceNotes.length > 0 && connectedDevices.length === 0 && (
-        <p className="text-xs text-slate-500">{deviceNotes[0]}</p>
+      {platformNotes.length > 0 && connectedDevices.length === 0 && (
+        <p className="text-xs text-slate-500">{platformNotes[0]}</p>
       )}
       {session.collector && (
         <p className="text-xs font-mono text-slate-500">
@@ -836,18 +841,22 @@ export function LiveProfilerView({
               <div className="flex h-[380px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center p-6">
                 <p className="text-sm font-semibold text-slate-700">No telemetry samples in current buffer</p>
                 <p className="mt-1 max-w-md text-xs text-slate-500">
-                  Start device profile opens the app on the phone. CPU, memory, and battery appear here. FPS stays empty until the app has drawn frames. Unlock the phone if the screen is locked.
+                  {isStreaming
+                    ? 'Capture is running. CPU, memory, and battery appear on the next sample. FPS stays empty until the app has drawn frames.'
+                    : 'Start device profile opens the app on the phone. CPU, memory, and battery appear here. FPS stays empty until the app has drawn frames. Unlock the phone if the screen is locked.'}
                 </p>
-                {session.logs.filter((entry) => entry.module === 'Collector' && (entry.level === 'ERROR' || entry.level === 'WARN')).slice(-1).map((entry) => (
+                {session.logs.filter((entry) => entry.module === 'Collector' && (entry.level === 'ERROR' || entry.level === 'WARN')).slice(-2).map((entry) => (
                   <p key={entry.id} className="mt-2 max-w-md text-xs text-amber-800">{entry.message}</p>
                 ))}
-                <button
-                  type="button"
-                  onClick={onStartStream}
-                  className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                >
-                  Start Live Capture
-                </button>
+                {!isStreaming && (
+                  <button
+                    type="button"
+                    onClick={onStartStream}
+                    className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    Start Live Capture
+                  </button>
+                )}
               </div>
             ) : (
               <div ref={chartFrameRef} className="relative select-none">

@@ -34,6 +34,7 @@ import {
   parsePmPackageList,
   parseLauncherComponent,
   parseCpuCoreCount,
+  parseCpuinfo,
   parseDfKilobytes,
   parseGetprop,
   parseMaxFreqGhz,
@@ -190,6 +191,124 @@ function assertId(value: string, label: string): string {
 function newSessionId(): string {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '_');
   return `SESSION_${stamp}_${Math.floor(100 + Math.random() * 900)}`;
+}
+
+function assertPackageName(packageName: string): string {
+  const pkg = packageName.trim();
+  if (!/^[A-Za-z][\w.]*$/.test(pkg)) throw new Error('Package name is not valid');
+  return pkg;
+}
+
+/**
+ * Find the app pid with pidof. A `/proc/[0-9]*` glob expands every process on the
+ * phone and can abort the shell before dumpsys meminfo and battery run, which
+ * drops the whole Live Monitor sample.
+ */
+export function appProcessLines(packageName: string): string[] {
+  const pkg = assertPackageName(packageName);
+  return [
+    `pids=$(pidof ${pkg} 2>/dev/null)`,
+    `if [ -z "$pids" ]; then pids=$(ps -A 2>/dev/null | awk -v p="${pkg}" 'index($0,p){print $2}'); fi`,
+    'pid=""',
+    'for p in $pids; do if [ -r "/proc/$p/stat" ]; then echo "STAT:$(cat /proc/$p/stat)"; if [ -z "$pid" ]; then pid=$p; fi; fi; done',
+    'echo "PID:$pid"',
+    'if [ -n "$pid" ]; then echo "THREADS:$(ls /proc/$pid/task 2>/dev/null | wc -l)"; fi',
+    "uid=$(awk '/^Uid:/ { print $2; exit }' /proc/$pid/status 2>/dev/null)",
+    `if [ -z "$uid" ]; then uid=$(dumpsys package ${pkg} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); fi`,
+    'echo "UID:$uid"',
+    'clk=$(getconf CLK_TCK 2>/dev/null)',
+    'echo "CLK:${clk:-100}"',
+  ];
+}
+
+/** Memory and battery. These finish on their own so a later dump cannot drop the chart. */
+export function androidCoreScript(packageName: string): string {
+  const pkg = assertPackageName(packageName);
+  return [
+    'echo ---MEMINFO---',
+    `dumpsys meminfo ${pkg}`,
+    'echo ---PROCMEM---',
+    'cat /proc/meminfo',
+    'echo ---BATTERY---',
+    'dumpsys battery',
+    'echo "current now: $(cat /sys/class/power_supply/battery/current_now 2>/dev/null)"',
+    'echo "voltage_now: $(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)"',
+    'echo ---PROCSTAT---',
+    'cat /proc/stat',
+  ].join('\n');
+}
+
+/** CPU, frames, and the app pid. A failure here still leaves the memory and battery sample. */
+export function androidDetailScript(packageName: string): string {
+  const pkg = assertPackageName(packageName);
+  return [
+    'echo ---CPUINFO---',
+    'dumpsys cpuinfo',
+    'echo ---GFXINFO---',
+    `dumpsys gfxinfo ${pkg}`,
+    'echo ---ACTIVITY---',
+    'dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -n 5',
+    'echo ---PROC---',
+    ...appProcessLines(pkg),
+  ].join('\n');
+}
+
+/** Detail that must not block the chart when dumpsys is slow. */
+export function androidExtraScript(packageName: string): string {
+  const pkg = assertPackageName(packageName);
+  return [
+    'echo ---THERMAL---',
+    'dumpsys thermalservice',
+    'echo ---WIFI---',
+    'dumpsys wifi | grep -E "curState|Link speed|CONNECTED|RSSI|rssi" | head -n 30',
+    'echo ---TELEPHONY---',
+    'dumpsys telephony.registry | grep -E "mDataConnectionState|mDataNetworkType|rsrp|rssi|ssRsrp|mSignalStrength" | head -n 30',
+    'echo ---DISPLAY---',
+    'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
+    'echo ---GPU---',
+    'for f in /sys/devices/platform/*.mali/utilization /sys/devices/platform/*mali*/utilization /sys/class/misc/mali0/device/utilization /sys/class/misc/mali0/device/utilisation; do if [ -r "$f" ]; then echo "PCT:$(cat "$f")"; break; fi; done',
+    'if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then echo "PCT:$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage)"; fi',
+    'if [ -r /sys/class/kgsl/kgsl-3d0/gpubusy ]; then echo "BUSY:$(head -n 1 /sys/class/kgsl/kgsl-3d0/gpubusy)"; fi',
+    'for f in /sys/class/devfreq/*gpu*/load /sys/class/devfreq/*mali*/load /sys/class/devfreq/*kgsl*/load; do if [ -r "$f" ]; then echo "LOAD:$(cat "$f")"; break; fi; done',
+    'echo ---SENSORS---',
+    'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 80',
+    'echo ---CPUFREQ---',
+    'for c in /sys/devices/system/cpu/cpu[0-9]*; do if [ -r "$c/cpufreq/scaling_cur_freq" ]; then cat "$c/cpufreq/scaling_cur_freq"; fi; done',
+    'echo ---PROCIO---',
+    ...appProcessLines(pkg).slice(0, 9),
+    'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
+    'echo ---UIDIO---',
+    'if [ -n "$uid" ] && [ -r /proc/uid_io/stats ]; then awk -v u="$uid" \'$1==u { print }\' /proc/uid_io/stats; fi',
+    'echo ---NET---',
+    'rx=""; tx=""',
+    'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx=$(awk -v u="$uid" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx=$(awk -v u="$uid" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
+    'if [ -z "$rx" ] && [ -n "$uid" ] && [ -r "/proc/uid_stat/$uid/tcp_rcv" ]; then rx=$(cat /proc/uid_stat/$uid/tcp_rcv); tx=$(cat /proc/uid_stat/$uid/tcp_snd); fi',
+    'if [ -z "$rx" ] && [ -n "$uid" ]; then dumpsys netstats | awk -v u="$uid" \'$0 ~ ("uid=" u "([^0-9]|$)") && /rxBytes=|txBytes=/ { print }\' | head -n 40; fi',
+    'echo "NETBYTES:${rx}:${tx}"',
+    'echo ---GFXFRAMES---',
+    `dumpsys gfxinfo ${pkg} framestats`,
+  ].join('\n');
+}
+
+export function launchCpuScript(packageName: string): string {
+  const lines = appProcessLines(packageName);
+  return [
+    'echo ---STAT1---',
+    'cat /proc/stat',
+    'echo ---APP1---',
+    ...lines,
+    'sleep 0.3',
+    'echo ---STAT2---',
+    'cat /proc/stat',
+    'echo ---APP2---',
+    ...lines,
+    'echo ---CPUINFO---',
+    'dumpsys cpuinfo',
+    'echo ---HOST---',
+    'echo "DEVTHREADS:$(ps -A -T 2>/dev/null | wc -l)"',
+    'clk=$(getconf CLK_TCK 2>/dev/null)',
+    'echo "CLK:${clk:-100}"',
+  ].join('\n');
 }
 
 /** Join a shell script for `adb shell`. A semicolon after then, else, do, or { is a syntax error. */
@@ -351,49 +470,36 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
 }
 
 async function sampleLaunchCpu(serial: string, packageName: string, phase: LaunchCpuSnapshot['phase']): Promise<LaunchCpuSnapshot> {
-  const blob = await adbShell(
-    serial,
-    [
-      'echo ---STAT1---',
-      'cat /proc/stat',
-      'echo ---APP1---',
-      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; echo "TASKS:$(ls "$d/task" 2>/dev/null | wc -l)"; esac; done`,
-      'sleep 0.4',
-      'echo ---STAT2---',
-      'cat /proc/stat',
-      'echo ---APP2---',
-      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; echo "TASKS:$(ls "$d/task" 2>/dev/null | wc -l)"; esac; done`,
-      'echo ---CPUINFO---',
-      'dumpsys cpuinfo',
-      'echo "DEVTHREADS:$(ps -A -T 2>/dev/null | wc -l)"',
-      'clk=$(getconf CLK_TCK 2>/dev/null)',
-      'echo "CLK:${clk:-100}"',
-    ].join('\n'),
-    15000
-  );
+  const blob = await adbShell(serial, launchCpuScript(packageName), 8000);
+  return launchCpuFromBlob(blob, packageName, phase);
+}
+
+export function launchCpuFromBlob(blob: string, packageName: string, phase: LaunchCpuSnapshot['phase']): LaunchCpuSnapshot {
   const sections = splitMarkedSections(`\n${blob}`);
   const ticks1 = parseAppCpuTicks(sections.APP1 ?? '');
   const ticks2 = parseAppCpuTicks(sections.APP2 ?? '');
-  const clk = Number((sections.CPUINFO ?? '').match(/CLK:(\d+)/)?.[1] ?? 100);
-  const taskLines = (sections.APP2 ?? '').match(/TASKS:\s*(\d+)/g) ?? [];
-  const threads = taskLines.reduce((sum, line) => sum + Number(line.replace(/TASKS:\s*/, '')), 0);
+  const clk = Number((`${sections.HOST ?? ''}\n${sections.APP2 ?? ''}`).match(/CLK:(\d+)/)?.[1] ?? 100);
+  const taskLines = (sections.APP2 ?? '').match(/THREADS:\s*(\d+)/g) ?? [];
+  const threads = taskLines.reduce((sum, line) => sum + Number(line.replace(/THREADS:\s*/, '')), 0);
   const processCount = Object.keys(ticks2).length;
-  const deviceThreadLines = Number((sections.CPUINFO ?? '').match(/DEVTHREADS:\s*(\d+)/)?.[1] ?? '');
+  const fromDump = parseCpuinfo(sections.CPUINFO ?? '', packageName);
+  const deviceThreadLines = Number((sections.HOST ?? '').match(/DEVTHREADS:\s*(\d+)/)?.[1] ?? '');
   const deviceThreads = Number.isFinite(deviceThreadLines) && deviceThreadLines > 1 ? deviceThreadLines - 1 : null;
-  const hotThreads = parseCpuThreads(sections.CPUINFO ?? '', packageName, 400)
+  const hotThreads = parseCpuThreads(sections.CPUINFO ?? '', packageName, 300)
     .filter((thread) => thread.name !== 'process')
     .sort((left, right) => right.cpuPercent - left.cpuPercent)
     .slice(0, 6)
     .map((thread) => ({ name: thread.name, cpuPercent: thread.cpuPercent }));
+  const appRunning = processCount > 0 || fromDump.appCpuPercent != null;
   return {
     at: new Date().toISOString(),
     phase,
-    appRunning: processCount > 0,
-    appCpuPercent: appCpuPercentFromTicks(ticks1, ticks2, 400, clk),
-    deviceCpuPercent: deviceCpuPercentFromProc(sections.STAT1 ?? '', sections.STAT2 ?? ''),
-    threads: processCount > 0 ? threads : null,
+    appRunning,
+    appCpuPercent: appCpuPercentFromTicks(ticks1, ticks2, 300, clk) ?? fromDump.appCpuPercent,
+    deviceCpuPercent: deviceCpuPercentFromProc(sections.STAT1 ?? '', sections.STAT2 ?? '') ?? fromDump.deviceCpuPercent,
+    threads: threads > 0 ? threads : null,
     deviceThreads,
-    processCount: processCount > 0 ? processCount : null,
+    processCount: processCount > 0 ? processCount : appRunning ? 1 : null,
     hotThreads,
     appMemoryMb: null,
     residentMemoryMb: null,
@@ -595,20 +701,6 @@ function rememberWarnings(job: ActiveJob, session: SessionData, warnings: string
   }
 }
 
-function stampMs(text: string, label: string): number | null {
-  const raw = text.match(new RegExp(`${label}:(\\d+)`))?.[1];
-  if (!raw) return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return null;
-  return raw.length <= 10 ? value * 1000 : value;
-}
-
-function netBytesIn(text: string, label: string, uid: number): { rx: number; tx: number } | null {
-  const net = text.match(new RegExp(`${label}:(\\d+):(\\d+)`));
-  if (net) return { rx: Number(net[1]), tx: Number(net[2]) };
-  return parseUidNetBytes(text, uid);
-}
-
 function ioCounters(
   procText: string,
   uidText: string,
@@ -630,109 +722,29 @@ function procIoText(readBytes: number | null, writeBytes: number | null): string
   return `read_bytes: ${readBytes ?? 0}\nwrite_bytes: ${writeBytes ?? 0}\n`;
 }
 
-function spanCommands(packageName: string): string[] {
-  return [
-    'echo ---SPAN0---',
-    'sp=""',
-    `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) if [ -z "$sp" ]; then sp=\${d#/proc/}; fi;; esac; done`,
-    't=$(date +%s%3N 2>/dev/null); echo "T0:${t:-$(date +%s)}"',
-    'su=$(awk \'/^Uid:/ { print $2; exit }\' /proc/$sp/status 2>/dev/null)',
-    'echo "UID:${su}"',
-    'echo ---CPU0---',
-    'cat /proc/stat',
-    'echo ---APP0---',
-    `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")";; esac; done`,
-    'echo ---IO0---',
-    'if [ -n "$sp" ]; then cat /proc/$sp/io 2>/dev/null; fi',
-    'echo ---UIDIO0---',
-    'if [ -n "$su" ] && [ -r /proc/uid_io/stats ]; then awk -v u="$su" \'$1==u { print }\' /proc/uid_io/stats; fi',
-    'echo ---NET0---',
-    'rx0=""; tx0=""',
-    'if [ -n "$su" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx0=$(awk -v u="$su" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx0=$(awk -v u="$su" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
-    'if [ -z "$rx0" ] && [ -n "$su" ] && [ -r "/proc/uid_stat/$su/tcp_rcv" ]; then rx0=$(cat /proc/uid_stat/$su/tcp_rcv); tx0=$(cat /proc/uid_stat/$su/tcp_snd); fi',
-    'if [ -z "$rx0" ] && [ -n "$su" ]; then dumpsys netstats | awk -v u="$su" \'$0 ~ ("uid=" u "([^0-9]|$)") && /rxBytes=|txBytes=/ { print }\' | head -n 40; fi',
-    'echo "NET0:${rx0}:${tx0}"',
-  ];
+async function optionalAdbShell(serial: string, script: string, timeoutMs: number): Promise<string> {
+  const result = await execCommand(adbBin(), ['-s', serial, 'shell', joinShellScript(script)], timeoutMs);
+  const stdout = String(result.stdout ?? '');
+  if (result.missing || !stdout.includes('---')) return '';
+  return stdout;
 }
 
 async function readAndroidSample(
   serial: string,
   packageName: string,
   intervalMs: number,
-  prev: { proc: string | null; rx: number | null; tx: number | null },
-  captureSpan = false
+  prev: { proc: string | null; rx: number | null; tx: number | null }
 ): Promise<AndroidRawSample> {
-  const commands = [
-      'echo ---CPUINFO---',
-      'dumpsys cpuinfo',
-      'echo ---MEMINFO---',
-      `dumpsys meminfo ${packageName}`,
-      'echo ---PROCMEM---',
-      'cat /proc/meminfo',
-      'echo ---GFXINFO---',
-      `dumpsys gfxinfo ${packageName} framestats`,
-      'echo ---BATTERY---',
-      'dumpsys battery',
-      'echo "current now: $(cat /sys/class/power_supply/battery/current_now 2>/dev/null)"',
-      'echo "voltage_now: $(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)"',
-      'echo ---ACTIVITY---',
-      'dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -n 5',
-      'echo ---THERMAL---',
-      'dumpsys thermalservice',
-      'echo ---PROCSTAT---',
-      'cat /proc/stat',
-      'echo ---WIFI---',
-      'dumpsys wifi | grep -E "curState|Link speed|CONNECTED|RSSI|rssi" | head -n 30',
-      'echo ---TELEPHONY---',
-      'dumpsys telephony.registry | grep -E "mDataConnectionState|mDataNetworkType|rsrp|rssi|ssRsrp|mSignalStrength" | head -n 30',
-      'echo ---PROC---',
-      'pid=""',
-      'clk=$(getconf CLK_TCK 2>/dev/null)',
-      'echo "CLK:${clk:-100}"',
-      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; if [ -z "$pid" ]; then pid=\${d#/proc/}; fi;; esac; done`,
-      'echo "PID:${pid}"',
-      'if [ -n "$pid" ]; then echo "THREADS:$(ls /proc/$pid/task 2>/dev/null | wc -l)"; fi',
-      'uid=$(awk \'/^Uid:/ { print $2; exit }\' /proc/$pid/status 2>/dev/null)',
-      `if [ -z "$uid" ]; then uid=$(dumpsys package ${packageName} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); fi`,
-      'echo "UID:${uid}"',
-      'rx=""; tx=""',
-      'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx=$(awk -v u="$uid" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx=$(awk -v u="$uid" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
-      'if [ -z "$rx" ] && [ -n "$uid" ] && [ -r "/proc/uid_stat/$uid/tcp_rcv" ]; then rx=$(cat /proc/uid_stat/$uid/tcp_rcv); tx=$(cat /proc/uid_stat/$uid/tcp_snd); fi',
-      'if [ -z "$rx" ] && [ -n "$uid" ]; then dumpsys netstats | awk -v u="$uid" \'$0 ~ ("uid=" u "([^0-9]|$)") && /rxBytes=|txBytes=/ { print }\' | head -n 40; fi',
-      'echo "NETBYTES:${rx}:${tx}"',
-      'echo ---DISPLAY---',
-      'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
-      'echo ---PROCIO---',
-      'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
-      'echo ---UIDIO---',
-      'if [ -n "$uid" ] && [ -r /proc/uid_io/stats ]; then awk -v u="$uid" \'$1==u { print }\' /proc/uid_io/stats; fi',
-      'echo ---APP1---',
-      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")";; esac; done`,
-      'echo ---CPU1---',
-      'cat /proc/stat',
-      't=$(date +%s%3N 2>/dev/null); echo "TCPU:${t:-$(date +%s)}"',
-      'echo ---GPU---',
-      'for f in /sys/devices/platform/*.mali/utilization /sys/devices/platform/*mali*/utilization /sys/class/misc/mali0/device/utilization /sys/class/misc/mali0/device/utilisation; do if [ -r "$f" ]; then echo "PCT:$(cat "$f")"; break; fi; done',
-      'if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then echo "PCT:$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage)"; fi',
-      'if [ -r /sys/class/kgsl/kgsl-3d0/gpubusy ]; then echo "BUSY:$(head -n 1 /sys/class/kgsl/kgsl-3d0/gpubusy)"; fi',
-      'for f in /sys/class/devfreq/*gpu*/load /sys/class/devfreq/*mali*/load /sys/class/devfreq/*kgsl*/load; do if [ -r "$f" ]; then echo "LOAD:$(cat "$f")"; break; fi; done',
-      'echo ---SENSORS---',
-      'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 200',
-      'echo ---CPUFREQ---',
-      'for c in /sys/devices/system/cpu/cpu[0-9]*; do if [ -r "$c/cpufreq/scaling_cur_freq" ]; then cat "$c/cpufreq/scaling_cur_freq"; fi; done',
-    ];
-  const blob = await adbShell(serial, [...(captureSpan ? spanCommands(packageName) : []), ...commands].join('\n'), 20000);
-  const sections = splitMarkedSections(`\n${blob}`);
-  const proc = sections.PROC ?? '';
+  const core = await adbShell(serial, androidCoreScript(packageName), 6000);
+  const detail = await optionalAdbShell(serial, androidDetailScript(packageName), 6000);
+  const extra = await optionalAdbShell(serial, androidExtraScript(packageName), 7000);
+  const sections = splitMarkedSections(`\n${core}\n${detail}\n${extra}`);
+  const proc = [sections.PROC, sections.NET].filter(Boolean).join('\n');
   const pid = Number(proc.match(/PID:(\d+)/)?.[1] ?? '');
   const threads = parseThreadCount(proc);
   const net = proc.match(/NETBYTES:(\d+):(\d+)/);
   const uid = Number(proc.match(/UID:(\d+)/)?.[1] ?? '');
   const netstats = net ? null : parseUidNetBytes(proc, uid);
-  const startedAt = stampMs(sections.SPAN0 ?? '', 'T0');
-  const endedAt = stampMs(sections.CPU1 ?? '', 'TCPU');
-  const spanUid = Number((sections.SPAN0 ?? '').match(/UID:(\d+)/)?.[1] ?? uid);
-  const netStart = netBytesIn(sections.NET0 ?? '', 'NET0', spanUid);
   await execCommand(adbBin(), ['-s', serial, 'shell', 'dumpsys', 'gfxinfo', packageName, 'reset'], 4000);
 
   return {
@@ -742,13 +754,13 @@ async function readAndroidSample(
     cpuinfo: sections.CPUINFO ?? '',
     meminfo: sections.MEMINFO ?? '',
     procMeminfo: sections.PROCMEM ?? '',
-    gfxinfo: sections.GFXINFO ?? '',
+    gfxinfo: [sections.GFXINFO, sections.GFXFRAMES].filter(Boolean).join('\n'),
     battery: sections.BATTERY ?? '',
     activity: sections.ACTIVITY ?? '',
     thermal: sections.THERMAL ?? '',
-    procStat: sections.CPU1 || sections.PROCSTAT || '',
+    procStat: sections.PROCSTAT || '',
     prevProcStat: prev.proc,
-    appStat: sections.APP1 || proc,
+    appStat: proc,
     clkTck: Number(proc.match(/CLK:(\d+)/)?.[1] ?? 100),
     wifi: sections.WIFI ?? '',
     telephony: sections.TELEPHONY ?? '',
@@ -762,14 +774,14 @@ async function readAndroidSample(
     netTxBytes: net ? Number(net[2]) : netstats ? netstats.tx : null,
     prevNetRxBytes: prev.rx,
     prevNetTxBytes: prev.tx,
-    spanProcStat: sections.CPU0 ?? null,
-    spanAppStat: sections.APP0 ?? null,
-    spanMs: startedAt != null && endedAt != null && endedAt > startedAt ? endedAt - startedAt : null,
+    spanProcStat: null,
+    spanAppStat: null,
+    spanMs: null,
     uidIo: sections.UIDIO ?? '',
-    spanProcIo: sections.IO0 ?? '',
-    spanUidIo: sections.UIDIO0 ?? '',
-    netRxStart: netStart?.rx ?? null,
-    netTxStart: netStart?.tx ?? null,
+    spanProcIo: '',
+    spanUidIo: '',
+    netRxStart: null,
+    netTxStart: null,
     gpu: sections.GPU ?? '',
     uid: Number.isFinite(uid) && uid > 0 ? uid : null,
   };
@@ -780,17 +792,11 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   if (!serial) throw new Error('Android profile is missing a device serial');
   const started = Date.now();
   const firstSample = job.prevAppSampleAt == null;
-  const raw = await readAndroidSample(
-    serial,
-    job.packageName,
-    session.samplingIntervalMs,
-    {
-      proc: job.prevProcStat,
-      rx: job.prevNetRx,
-      tx: job.prevNetTx,
-    },
-    firstSample
-  );
+  const raw = await readAndroidSample(serial, job.packageName, session.samplingIntervalMs, {
+    proc: job.prevProcStat,
+    rx: job.prevNetRx,
+    tx: job.prevNetTx,
+  });
   const sampledAt = Date.now();
   if (firstSample && raw.spanProcStat) raw.prevProcStat = raw.spanProcStat;
   if (firstSample && raw.spanAppStat) {
@@ -815,7 +821,8 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   const offsetMs = session.metrics.length === 0 ? 0 : session.metrics[session.metrics.length - 1].offsetMs + session.samplingIntervalMs;
   if (!parsed.ok) {
     rememberWarnings(job, session, parsed.warnings, offsetMs);
-    pushLog(session, 'ERROR', 'Collector', 'Sample dropped because CPU, memory, FPS, or battery could not be read.', offsetMs);
+    const reason = parsed.warnings.find((warning) => warning.trim()) ?? 'CPU, memory, and battery were empty';
+    pushLog(session, 'ERROR', 'Collector', `Sample dropped because ${reason}`, offsetMs);
     return;
   }
   job.prevNetRx = raw.netRxBytes;
