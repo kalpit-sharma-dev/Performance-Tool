@@ -1,0 +1,110 @@
+# User interface
+
+The dashboard is the product UI. It is served by the same process as the API. After `npm run dev`, open http://localhost:3000.
+
+The desktop shell has three zones:
+
+- The left sidebar names the product **MPIDP — Mobile Performance Intelligence & Diagnostics Platform** and lists the pages below.
+- The top bar shows the current page, the active session id, a session switcher, and **Export Report**.
+- The main area is the selected page.
+
+On a narrow window the sidebar is replaced by a menu button. The drawer repeats the product name and the same pages.
+
+When no session is loaded, the main area says to start a device profile or replay a sample capture from **Live Monitor**. Pages that need a session stay behind that empty state.
+
+The session switcher lists saved captures. Fabricated example sessions are not shown.
+
+## Overview
+
+Session name, device, package, version, and collector source. Four cards:
+
+- App CPU, average and peak, plus cold, warm, and hot start when a `Displayed` line was captured
+- Memory and the leak check. View count comes from `dumpsys meminfo` when that line exists
+- FPS, jank total, frame P95, API P95, and crash count. API P95 is N/A when no calls were logged
+- Battery percent, energy estimate, temperature, and thermal state
+
+The score is a weighted composite of CPU, memory, render, network, and stability. Network is left out of the weight when the session has no API calls. An empty metric series scores N/A.
+
+The incident panel is built from samples that crossed a threshold. It names the measured CPU, memory, jank, or API call. It does not invent a method stack. Alerts can be acknowledged or exported as CSV.
+
+The SDK table lists only SDK timings stored on the session. USB profiling does not create those rows.
+
+## Live Monitor
+
+This is where a capture starts.
+
+**Connect a device**
+
+- **Refresh devices** calls `GET /api/devices`
+- Pick a connected device
+- On Android, **Load apps** fills the package list from the device. You can also type a package name
+- Check **This device is authorized for profiling**
+- **Start device profile** begins sampling
+- **Replay sample capture** runs the recorded Android dumps through the same parser. It is labeled as a capture replay, not as a live phone
+
+**While a session is running**
+
+- **Start Live Capture** / **Resume Live** and pause
+- **Stop and Save**
+- Sampling: **Low (2s)**, **Standard (1s)**, **Deep (250ms)**. Deep mode cannot sample faster than `dumpsys` answers
+- **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings
+- Perfetto capture on an Android adb session. The `.pftrace` file is saved under the session `attachments/` folder
+- Bookmark form: a label and an optional note, stored on the timeline
+- The chart plots the series you enable in the right-hand metric list. A gap is left where a sample did not include that field
+
+iPhone sessions show a badge that CPU, memory, and FPS are not collected.
+
+## CPU & Memory
+
+App CPU, device CPU, per-core bars when `/proc/stat` produced a delta, thread samples, PSS, Java heap, and native heap. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
+
+## Battery & Network
+
+Battery level, drain across the session, temperature, charging state, thermal state, and app mAh from `dumpsys batterystats` when that dump was read. The energy score is labeled as an estimate.
+
+Upload and download totals come from UID byte counters after two samples. The component power split (CPU versus radio versus display) is not shown, because these counters do not provide it.
+
+**API Latency** lists calls parsed from OkHttp, Volley, Cronet, or HttpURLConnection log lines, plus calls posted to `/api/ingest`. Columns are method, sanitized URL, screen, duration, and status. DNS, TLS, and TTFB appear only when the source line included them. The empty state explains that apps which do not log HTTP leave the table empty while byte totals can still be present.
+
+System events (screen on or off, default-network changes, memory pressure) are listed when logcat printed them.
+
+## Database & Hardware
+
+Read and write byte deltas from `/proc/<pid>/io` on Android. Database size, cache hit ratio, and SQL statement rows stay empty unless the app posted them. The page says so.
+
+## Traces & Journeys
+
+User-journey steps and distributed spans that were stored on the session. A USB collector does not invent journeys.
+
+## Perfetto Trace
+
+If the session has a stored timeline, the page shows the thread and frame tracks and can export Chrome trace JSON. If it does not, the page tells you to capture a trace from **Live Monitor** and open the `.pftrace` in the Perfetto UI. The page does not generate a fake timeline.
+
+## UI, Logs & Crashes
+
+Frame timing, screen load (N/A until a `Displayed` line), log lines for the package, and ANR or fatal-exception records. Crash CPU and memory are filled only when a sample existed at that moment.
+
+## Sessions & Compare
+
+Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start.
+
+## Reports & Export
+
+Exports the active session:
+
+- ZIP diagnostic bundle
+- Standalone HTML report
+- Print / PDF, which opens the browser print dialog on a print view
+- JSON, or AES-GCM JSON when **Encrypt local exports** is on
+- A separate encrypted JSON download
+- CSV files for metrics, APIs, logs, crashes, storage, and journeys
+
+Compare against another saved session before exporting the HTML report.
+
+## Devices & Settings
+
+Capability notes for the connected devices, alert thresholds, score weights, push batch size, flush interval, and retention days. **Apply retention** deletes session folders older than the window and stops a collector before deleting its folder.
+
+**Mask sensitive data** redacts tokens, passwords, OTPs, and card-like numbers in stored log text. **Disable screenshots** blocks `screencap`. **Encrypt local exports** makes the JSON button write an encrypted file.
+
+The ingest form on this page posts one sample to the active session so you can confirm the ingest path. It does not replace a device profile.
