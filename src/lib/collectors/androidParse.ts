@@ -1,5 +1,5 @@
 import type { DeviceComponentReading, JankFrame, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
-import { parseFrameHistogram, type FrameHistogram } from './androidEvents';
+import { parseFrameHistogram, parseFrameTimeHistogram, type FrameHistogram } from './androidEvents';
 import { classifyRadio, componentReadingsForSample, parseGraphicsCounters, parseSignalDbm } from './deviceComponents';
 
 type ChargingState = MetricPoint['chargingState'];
@@ -443,7 +443,26 @@ export function parseGfxinfo(
     const durationNs = completed - intended;
     if (durationNs > deadlineNs) {
       slowFrames += 1;
-      jankFrames.push(buildJankFrame({ inputStart, animStart, traversals, drawStart, syncQueued, swapBuffers, completed, durationNs, deadlineNs }));
+      jankFrames.push(
+        buildJankFrame({
+          inputStart,
+          animStart,
+          traversals,
+          drawStart,
+          syncQueued,
+          swapBuffers,
+          completed,
+          durationNs,
+          deadlineNs,
+          intended,
+          vsync: cols[2],
+          oldestInput: cols[3],
+          issueDraw: cols[11],
+          dequeueNs: cols[14],
+          queueNs: cols[15],
+          gpuCompleted: cols[16],
+        })
+      );
     }
     if (inputStart > 0 && animStart >= inputStart) inputs.push((animStart - inputStart) / 1e6);
     if (animStart > 0 && traversals >= animStart) anims.push((traversals - animStart) / 1e6);
@@ -482,8 +501,16 @@ function buildJankFrame(times: {
   completed: number;
   durationNs: number;
   deadlineNs: number;
+  intended: number;
+  vsync?: number;
+  oldestInput?: number;
+  issueDraw?: number;
+  dequeueNs?: number;
+  queueNs?: number;
+  gpuCompleted?: number;
 }): JankFrame {
   const delta = (later: number, earlier: number) => (earlier > 0 && later >= earlier ? later - earlier : 0);
+  const asMs = (value: number | undefined) => (value != null && Number.isFinite(value) && value > 0 ? round(value / 1e6, 2) : 0);
   const inputMs = round(delta(times.animStart, times.inputStart) / 1e6, 2);
   const animationMs = round(delta(times.traversals, times.animStart) / 1e6, 2);
   const layoutMs = round(delta(times.drawStart, times.traversals) / 1e6, 2);
@@ -508,6 +535,13 @@ function buildJankFrame(times: {
     layoutMs,
     drawMs,
     gpuMs,
+    vsyncDelayMs: round(delta(times.vsync ?? 0, times.intended) / 1e6, 2),
+    inputLatencyMs: round(delta(times.inputStart, times.oldestInput ?? 0) / 1e6, 2),
+    syncMs: round(delta(times.issueDraw ?? 0, times.syncQueued) / 1e6, 2),
+    commandMs: round(delta(times.swapBuffers, times.issueDraw ?? 0) / 1e6, 2),
+    dequeueBufferMs: asMs(times.dequeueNs),
+    queueBufferMs: asMs(times.queueNs),
+    gpuDoneMs: round(delta(times.gpuCompleted ?? 0, times.completed) / 1e6, 2),
     cause: '',
   };
   frame.cause = jankFrameCause(frame);
@@ -680,6 +714,13 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
   }
 
   const graphics = parseGraphicsCounters(raw.gfxinfo);
+  const threadSamples = parseCpuThreads(raw.cpuinfo, raw.packageName, raw.intervalMs);
+  const memoryByComponent = parseMemoryComponents(raw.meminfo);
+  const frameHistogram = parseFrameTimeHistogram(raw.gfxinfo);
+  const hotThreads = [...threadSamples].sort((left, right) => right.cpuPercent - left.cpuPercent).slice(0, 6).map((thread) => ({
+    name: thread.name === 'process' ? 'App process' : thread.name,
+    cpuPercent: thread.cpuPercent,
+  }));
   const energyScore =
     cpu.appCpuPercent == null || battery.tempC == null
       ? null
@@ -694,8 +735,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     warnings,
     pid: raw.pid,
     screen: screen.screen,
-    threadSamples: parseCpuThreads(raw.cpuinfo, raw.packageName, raw.intervalMs),
-    memoryByComponent: parseMemoryComponents(raw.meminfo),
+    threadSamples,
+    memoryByComponent,
     point: {
       appCpuPercent: cpu.appCpuPercent,
       deviceCpuPercent: cpu.deviceCpuPercent,
@@ -718,6 +759,10 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       ...gfx.histogram,
       framesRendered: gfx.framesRendered,
       jankFrames: gfx.jankFrames.length > 0 ? gfx.jankFrames : undefined,
+      hotThreads: hotThreads.length > 0 ? hotThreads : undefined,
+      memoryParts: memoryByComponent.length > 0 ? memoryByComponent.map((part) => ({ component: part.component, mb: part.allocatedMb })) : undefined,
+      frameHistogram: frameHistogram.length > 0 ? frameHistogram : undefined,
+      gpuFrameMs: graphics.frameTimeMs,
       viewCount: memory.viewCount,
       activityCount: memory.activityCount,
       refreshHz: raw.refreshHz ?? null,

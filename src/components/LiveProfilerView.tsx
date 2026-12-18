@@ -155,9 +155,12 @@ function frameLogsNear(logs: LogEntry[], offsetMs: number, windowMs: number): Lo
   return logs
     .filter((log) => {
       if (Math.abs(log.offsetMs - offsetMs) > windowMs) return false;
-      return log.module === 'Frame' || /Skipped\s+\d+\s+frames|Davey!|Choreographer|OpenGLRenderer|HWUI|StrictMode/i.test(log.message);
+      if (log.module === 'Collector') return false;
+      if (log.module === 'Frame' || log.module === 'ActivityTaskManager') return true;
+      if (log.level === 'WARN' || log.level === 'ERROR' || log.level === 'FATAL') return true;
+      return /Skipped\s+\d+\s+frames|Davey!|Choreographer|OpenGLRenderer|HWUI|StrictMode/i.test(log.message);
     })
-    .slice(0, 6);
+    .slice(0, 10);
 }
 
 function sampleContext(point: MetricPoint): string {
@@ -167,6 +170,71 @@ function sampleContext(point: MetricPoint): string {
   if (point.threads != null) parts.push(`${point.threads} threads`);
   if (point.viewCount != null) parts.push(`${point.viewCount} views`);
   if (point.gcPauseMs != null && point.gcPauseMs > 0) parts.push(`GC ${point.gcPauseMs.toFixed(1)} ms`);
+  return parts.join(' · ');
+}
+
+function fact(label: string, value: string | null): { label: string; value: string } | null {
+  return value == null || value === '' ? null : { label, value };
+}
+
+function num(value: number | null | undefined, digits: number, unit: string): string | null {
+  return value == null || !Number.isFinite(value) ? null : `${value.toFixed(digits)}${unit}`;
+}
+
+function jankFacts(point: MetricPoint): Array<{ label: string; value: string }> {
+  const cores = point.perCoreCpuPercent?.filter((value) => Number.isFinite(value)).map((value) => `${value.toFixed(0)}%`).join(' ') ?? '';
+  return [
+    fact('Frames', point.framesRendered == null ? null : String(point.framesRendered)),
+    fact('Refresh', num(point.refreshHz, 0, ' Hz')),
+    fact('P50', num(point.frameP50Ms, 1, ' ms')),
+    fact('P90', num(point.frameP90Ms, 1, ' ms')),
+    fact('P95', num(point.frameP95Ms, 1, ' ms')),
+    fact('P99', num(point.frameP99Ms, 1, ' ms')),
+    fact('GPU frame', num(point.gpuFrameMs, 1, ' ms')),
+    fact('Device CPU', num(point.deviceCpuPercent, 1, '%')),
+    fact('CPU freq', num(point.cpuFreqMhz, 0, ' MHz')),
+    fact('Cores', cores || null),
+    fact('Java', num(point.dalvikMemoryMb, 1, ' MB')),
+    fact('Native', num(point.nativeMemoryMb, 1, ' MB')),
+    fact('Heap used', num(point.heapUsedMb, 1, ' MB')),
+    fact('Activities', point.activityCount == null ? null : String(point.activityCount)),
+    fact('GC count', point.gcCount == null ? null : String(point.gcCount)),
+    fact('GPU', num(point.gpuPercent, 0, '%')),
+    fact('Layout avg', num(point.layoutMeasureMs, 1, ' ms')),
+    fact('Draw avg', num(point.drawTimeMs, 1, ' ms')),
+    fact('Input avg', num(point.inputEventsMs, 1, ' ms')),
+    fact('Animation avg', num(point.animationsMs, 1, ' ms')),
+    fact('Screen load', num(point.screenLoadMs, 0, ' ms')),
+    fact('Battery', num(point.batteryPercent, 0, '%')),
+    fact('Temp', point.batteryTempC == null ? null : `${point.batteryTempC.toFixed(1)}°C${point.thermalState ? ` ${point.thermalState}` : ''}`),
+    fact('Download', num(point.networkDownloadKb, 1, ' KB/s')),
+    fact('Upload', num(point.networkUploadKb, 1, ' KB/s')),
+    fact('Disk read', num(point.diskReadKb, 1, ' KB/s')),
+    fact('Disk write', num(point.diskWriteKb, 1, ' KB/s')),
+    fact('Signal', num(point.signalDbm, 0, ' dBm')),
+  ].filter((item): item is { label: string; value: string } => item != null);
+}
+
+function frameTiming(frame: JankFrame): string {
+  const parts: string[] = [
+    `Input ${frame.inputMs.toFixed(1)}`,
+    `Animation ${frame.animationMs.toFixed(1)}`,
+    `Layout ${frame.layoutMs.toFixed(1)}`,
+    `Draw ${frame.drawMs.toFixed(1)}`,
+    `GPU ${frame.gpuMs.toFixed(1)}`,
+  ];
+  const extra: Array<[string, number | undefined]> = [
+    ['Vsync delay', frame.vsyncDelayMs],
+    ['Input latency', frame.inputLatencyMs],
+    ['Sync', frame.syncMs],
+    ['Draw commands', frame.commandMs],
+    ['Dequeue', frame.dequeueBufferMs],
+    ['Queue', frame.queueBufferMs],
+    ['GPU done', frame.gpuDoneMs],
+  ];
+  for (const [label, value] of extra) {
+    if (value != null && Number.isFinite(value)) parts.push(`${label} ${value.toFixed(1)}`);
+  }
   return parts.join(' · ');
 }
 
@@ -932,7 +1000,12 @@ export function LiveProfilerView({
                   const frames = point.jankFrames ?? [];
                   const hints = describeJankSample(point);
                   const context = sampleContext(point);
+                  const facts = jankFacts(point);
                   const logs = frameLogsNear(session.logs, point.offsetMs, Math.max(session.samplingIntervalMs, 1000));
+                  const threads = point.hotThreads ?? [];
+                  const parts = point.memoryParts ?? [];
+                  const readings = (session.componentReadings ?? []).filter((reading) => reading.offsetMs === point.offsetMs && reading.value != null).slice(0, 8);
+                  const slowBuckets = (point.frameHistogram ?? []).filter((bucket) => bucket.ms >= 16);
                   return (
                     <article key={`${point.timestamp}-${point.offsetMs}`} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                       <button type="button" onClick={() => showJankSample(point)} className="block w-full text-left">
@@ -947,12 +1020,42 @@ export function LiveProfilerView({
                           {context ? ` · ${context}` : ''}
                         </div>
                       </button>
+                      {facts.length > 0 ? (
+                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3 lg:grid-cols-4">
+                          {facts.map((item) => (
+                            <div key={item.label} className="min-w-0">
+                              <dt className="text-[10px] uppercase tracking-wide text-slate-400">{item.label}</dt>
+                              <dd className="truncate font-mono text-[11px] tabular-nums text-slate-800">{item.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : null}
                       {hints.length > 0 ? (
                         <ul className="mt-2 space-y-1 text-[11px] text-slate-800">
                           {hints.map((hint) => (
                             <li key={hint}>{hint}</li>
                           ))}
                         </ul>
+                      ) : null}
+                      {threads.length > 0 ? (
+                        <p className="mt-2 font-mono text-[11px] tabular-nums text-slate-700">
+                          Threads: {threads.map((thread) => `${thread.name} ${thread.cpuPercent.toFixed(1)}%`).join(' · ')}
+                        </p>
+                      ) : null}
+                      {parts.length > 0 ? (
+                        <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-700">
+                          Memory: {parts.map((part) => `${part.component} ${part.mb.toFixed(1)} MB`).join(' · ')}
+                        </p>
+                      ) : null}
+                      {slowBuckets.length > 0 ? (
+                        <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-700">
+                          Frames at or over 16 ms: {slowBuckets.map((bucket) => `${bucket.ms} ms × ${bucket.count}`).join(' · ')}
+                        </p>
+                      ) : null}
+                      {readings.length > 0 ? (
+                        <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-700">
+                          Device: {readings.map((reading) => `${reading.name} ${reading.value}${reading.unit ? ` ${reading.unit}` : ''}`).join(' · ')}
+                        </p>
                       ) : null}
                       {frames.length > 0 ? (
                         <ul className="mt-2 space-y-1.5 text-[11px] text-slate-700">
@@ -961,6 +1064,7 @@ export function LiveProfilerView({
                               <div className="font-mono tabular-nums text-slate-900">
                                 Frame {frameIndex + 1} · {frame.durationMs.toFixed(1)} ms · {frame.overByMs.toFixed(1)} ms over {frame.deadlineMs.toFixed(1)} ms · {JANK_STAGE_LABEL[frame.stage]}
                               </div>
+                              <p className="mt-0.5 font-mono tabular-nums text-slate-700">{frameTiming(frame)}</p>
                               <p className="mt-0.5 text-slate-600">{frame.cause}</p>
                             </li>
                           ))}

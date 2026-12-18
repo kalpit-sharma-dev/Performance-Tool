@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseProcIo, screensFromMetrics } from './androidEvents';
+import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseFrameTimeHistogram, parseProcIo, screensFromMetrics } from './androidEvents';
 import { resolveAdb } from './hostTools';
 import type { MetricPoint } from '../types';
 
@@ -61,6 +61,14 @@ test('frame logs keep this app Choreographer and Davey lines', () => {
   assert.match(lines[0].message, /Skipped 36 frames/);
   assert.equal(lines[1].level, 'WARN');
   assert.equal(parseFrameLogs(text, null).length, 4);
+});
+
+test('gfxinfo histogram keeps buckets that have a count', () => {
+  assert.deepEqual(parseFrameTimeHistogram('HISTOGRAM: 8ms=40 16ms=12 32ms=0 48ms=4'), [
+    { ms: 8, count: 40 },
+    { ms: 16, count: 12 },
+    { ms: 48, count: 4 },
+  ]);
 });
 
 test('jank sample notes name the gfxinfo counters and a GC pause', () => {

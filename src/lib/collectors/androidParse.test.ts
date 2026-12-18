@@ -108,7 +108,12 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     if (expected.renderJanks > 0) {
       assert.ok((parsed.point.jankFrames?.length ?? 0) > 0);
       assert.match(parsed.point.jankFrames?.[0].cause ?? '', /Layout and measure/);
+      assert.ok((parsed.point.jankFrames?.[0].inputLatencyMs ?? 0) > 0);
       assert.equal(parsed.point.missedVsync, expected.renderJanks);
+      assert.equal(parsed.point.frameHistogram?.length, 3);
+      assert.equal(parsed.point.gpuFrameMs, 9);
+      assert.ok((parsed.point.hotThreads ?? []).some((thread) => thread.name === 'RenderThread'));
+      assert.ok((parsed.point.memoryParts ?? []).some((part) => part.component === 'Graphics'));
     } else {
       assert.equal(parsed.point.jankFrames, undefined);
     }

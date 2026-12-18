@@ -230,6 +230,8 @@ export function buildReplaySample(index: number): AndroidRawSample {
       `Number Slow bitmap uploads: 0`,
       `Number Slow issue draw commands: 0`,
       `Number Frame deadline missed: ${expected.renderJanks}`,
+      'HISTOGRAM: 8ms=40 16ms=12 32ms=4',
+      '50th gpu percentile: 9ms',
     ].join('\n'),
     battery: [
       'Current Battery Service state:',

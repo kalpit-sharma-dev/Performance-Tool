@@ -70,6 +70,18 @@ export function parseFrameHistogram(gfxinfo: string): FrameHistogram {
   };
 }
 
+/** gfxinfo `HISTOGRAM: 5ms=10 16ms=2` buckets that actually occurred. */
+export function parseFrameTimeHistogram(text: string): Array<{ ms: number; count: number }> {
+  const match = text.match(/HISTOGRAM:\s*([^\n]+)/i);
+  if (!match) return [];
+  const buckets: Array<{ ms: number; count: number }> = [];
+  for (const part of match[1].matchAll(/(\d+)ms=(\d+)/gi)) {
+    const count = Number(part[2]);
+    if (count > 0) buckets.push({ ms: Number(part[1]), count });
+  }
+  return buckets.slice(0, 40);
+}
+
 export interface FrameLogLine {
   pid: number;
   level: 'INFO' | 'WARN' | 'ERROR' | 'FATAL';

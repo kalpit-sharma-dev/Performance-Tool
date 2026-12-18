@@ -138,6 +138,14 @@ export interface MetricPoint {
   diskWriteKb?: number | null;
   /** Frames in this sample that missed the refresh deadline. Present when gfxinfo printed profile rows. */
   jankFrames?: JankFrame[];
+  /** Hottest threads from dumpsys cpuinfo for this sample. */
+  hotThreads?: Array<{ name: string; cpuPercent: number }>;
+  /** App Summary memory rows, in MB, for this sample. */
+  memoryParts?: Array<{ component: string; mb: number }>;
+  /** gfxinfo HISTOGRAM buckets that had a count. */
+  frameHistogram?: Array<{ ms: number; count: number }>;
+  /** 50th GPU percentile from gfxinfo, in ms. */
+  gpuFrameMs?: number | null;
   activeScreen: string;
 }
 
@@ -151,6 +159,20 @@ export interface JankFrame {
   layoutMs: number;
   drawMs: number;
   gpuMs: number;
+  /** Vsync minus IntendedVsync. Zero when the profile row had no Vsync timestamp. */
+  vsyncDelayMs?: number;
+  /** HandleInputStart minus the oldest input event. */
+  inputLatencyMs?: number;
+  /** IssueDrawCommandsStart minus SyncQueued. */
+  syncMs?: number;
+  /** SwapBuffers minus IssueDrawCommandsStart. */
+  commandMs?: number;
+  /** DequeueBufferDuration from the profile row. */
+  dequeueBufferMs?: number;
+  /** QueueBufferDuration from the profile row. */
+  queueBufferMs?: number;
+  /** GpuCompleted minus FrameCompleted. */
+  gpuDoneMs?: number;
   /** What the measured stage times say a UI developer should look at. */
   cause: string;
 }
