@@ -235,6 +235,11 @@ export function crashFromEvent(
   };
 }
 
+export function ioRateKbPerSec(previous: number | null, current: number | null, intervalMs: number): number | null {
+  if (previous == null || current == null || intervalMs <= 0 || current < previous) return null;
+  return Number((((current - previous) / 1024) * (1000 / intervalMs)).toFixed(2));
+}
+
 export function storageFromIo(
   previous: ProcIoSnapshot | null,
   current: ProcIoSnapshot,

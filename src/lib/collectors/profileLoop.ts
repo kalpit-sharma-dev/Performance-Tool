@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { evaluatePointAlerts, sanitizeTelemetryText } from '../analytics';
-import type { DeviceInfo, LogEntry, SessionData, TelemetrySettings } from '../types';
+import type { DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings } from '../types';
 import {
   crashFromEvent,
   parseBatteryMah,
   parseDeviceEvents,
+  ioRateKbPerSec,
   parseProcIo,
   parseRefreshHz,
   screensFromMetrics,
@@ -437,9 +438,9 @@ async function readAndroidSample(
       'echo ---PROCSTAT---',
       'cat /proc/stat',
       'echo ---WIFI---',
-      'dumpsys wifi | grep -E "curState|Link speed|CONNECTED" | head -n 20',
+      'dumpsys wifi | grep -E "curState|Link speed|CONNECTED|RSSI|rssi" | head -n 30',
       'echo ---TELEPHONY---',
-      'dumpsys telephony.registry | grep -E "mDataConnectionState|mDataNetworkType" | head -n 10',
+      'dumpsys telephony.registry | grep -E "mDataConnectionState|mDataNetworkType|rsrp|rssi|ssRsrp|mSignalStrength" | head -n 30',
       'echo ---PROC---',
       `pid=$(pidof ${packageName} | awk '{print $1}')`,
       'echo "PID:${pid}"',
@@ -462,6 +463,8 @@ async function readAndroidSample(
       'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
       'echo ---SENSORS---',
       'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 200',
+      'echo ---CPUFREQ---',
+      'for c in /sys/devices/system/cpu/cpu[0-9]*; do if [ -r "$c/cpufreq/scaling_cur_freq" ]; then cat "$c/cpufreq/scaling_cur_freq"; fi; done',
     ].join('\n')
   );
   const sections = splitMarkedSections(`\n${blob}`);
@@ -491,6 +494,7 @@ async function readAndroidSample(
     refreshHz: parseRefreshHz(sections.DISPLAY ?? '') ?? undefined,
     procIo: sections.PROCIO ?? '',
     sensors: sections.SENSORS ?? '',
+    cpuFreq: sections.CPUFREQ ?? '',
     netRxBytes: net ? Number(net[1]) : null,
     netTxBytes: net ? Number(net[2]) : null,
     prevNetRxBytes: prev.rx,
@@ -550,8 +554,14 @@ function applyProcIo(job: ActiveJob, session: SessionData, text: string): void {
     readOps: job.prevReadOps,
     writeOps: job.prevWriteOps,
   };
-  const summary = storageFromIo(job.samplesTaken === 0 ? null : previous, current, session.storageSummary);
+  const hadPrevious = previous.readBytes != null || previous.writeBytes != null;
+  const summary = storageFromIo(hadPrevious ? previous : null, current, session.storageSummary);
   if (summary) session.storageSummary = summary;
+  const latest = session.metrics.at(-1);
+  if (latest && hadPrevious) {
+    latest.diskReadKb = ioRateKbPerSec(previous.readBytes, current.readBytes, session.samplingIntervalMs);
+    latest.diskWriteKb = ioRateKbPerSec(previous.writeBytes, current.writeBytes, session.samplingIntervalMs);
+  }
   job.prevReadBytes = current.readBytes;
   job.prevWriteBytes = current.writeBytes;
   job.prevReadOps = current.readOps;
@@ -669,6 +679,7 @@ async function appendReplaySample(job: ActiveJob, session: SessionData): Promise
   session.componentReadings = [...(session.componentReadings ?? []), ...stampComponents(parsed.components, offsetMs)].slice(-800);
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
+  applyProcIo(job, session, raw.procIo ?? '');
   noteScreen(session, parsed.screen, offsetMs);
   session.screens = screensFromMetrics(session.metrics);
   const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb ?? 0;
@@ -830,7 +841,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     if (counters.txBytes != null) job.prevNetTx = counters.txBytes;
   }
 
-  const point = {
+  const point: MetricPoint = {
     timestamp: new Date().toISOString(),
     offsetMs,
     appCpuPercent: app?.cpuPercent ?? null,
@@ -860,6 +871,11 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     networkType: null as ReturnType<typeof parseIosRadioText>['networkType'],
     radioTechnology: null as string | null,
     networkSpeedMbps: null,
+    batteryCurrentMa: battery.currentMa,
+    batteryVoltageMv: battery.voltageMv,
+    gpuPercent: parseGraphicsCounters(graphicsText).gpuPercent,
+    diskReadKb: null,
+    diskWriteKb: null,
     activeScreen: session.metrics.at(-1)?.activeScreen || session.application.appName || job.packageName,
   };
   const measured = [point.appCpuPercent, point.appMemoryMb, point.fps, point.batteryPercent, point.deviceCpuPercent, point.networkUploadKb, point.networkDownloadKb].some((value) => value != null);
@@ -876,6 +892,11 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
       session.storageSummary
     );
     if (summary) session.storageSummary = summary;
+    const hadPrevious = job.prevReadBytes != null || job.prevWriteBytes != null;
+    if (hadPrevious) {
+      point.diskReadKb = ioRateKbPerSec(job.prevReadBytes, app.diskReadBytes, session.samplingIntervalMs);
+      point.diskWriteKb = ioRateKbPerSec(job.prevWriteBytes, app.diskWriteBytes, session.samplingIntervalMs);
+    }
     job.prevReadBytes = app.diskReadBytes;
     job.prevWriteBytes = app.diskWriteBytes;
   }

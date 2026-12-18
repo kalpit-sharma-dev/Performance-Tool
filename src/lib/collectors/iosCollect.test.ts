@@ -63,10 +63,14 @@ test('battery domain reads percent, centi-celsius temperature, and charging', ()
     Temperature: '3120',
     BatteryIsCharging: 'false',
     FullyCharged: 'false',
+    InstantAmperage: '-420',
+    Voltage: '4124',
   });
   assert.equal(reading.percent, 86);
   assert.equal(reading.tempC, 31.2);
   assert.equal(reading.chargingState, 'discharging');
+  assert.equal(reading.currentMa, -420);
+  assert.equal(reading.voltageMv, 4124);
 });
 
 test('network counters and rates use only rx and tx byte fields', () => {

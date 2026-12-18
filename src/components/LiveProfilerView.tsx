@@ -70,7 +70,16 @@ const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'animationsMs', label: 'Animations ms', unit: 'ms', group: 'Render', color: '#5B21B6', maxScale: 200, info: 'Animation frame evaluation duration' },
   { key: 'networkUploadKb', label: 'Network Upload KB', unit: 'KB', group: 'Network', color: '#DC2626', maxScale: 600, info: 'App outbound network payload in KB/s' },
   { key: 'networkDownloadKb', label: 'Network Download KB', unit: 'KB', group: 'Network', color: '#EF4444', maxScale: 600, info: 'App inbound network payload in KB/s' },
-  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Composite battery impact score (estimated from CPU, radio, GPU)' },
+  { key: 'signalDbm', label: 'Signal dBm', unit: 'dBm', group: 'Network', color: '#BE123C', maxScale: 0, info: 'Wi-Fi RSSI, or cellular RSRP/RSSI. More negative is a weaker signal.' },
+  { key: 'diskReadKb', label: 'Disk read KB/s', unit: 'KB/s', group: 'Network', color: '#B45309', maxScale: 4000, info: 'App file read rate from /proc/pid/io or iPhone sysmon disk bytes' },
+  { key: 'diskWriteKb', label: 'Disk write KB/s', unit: 'KB/s', group: 'Network', color: '#78350F', maxScale: 4000, info: 'App file write rate from /proc/pid/io or iPhone sysmon disk bytes' },
+  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Android estimate from CPU, radio, and temperature. iPhone powerScore when sysmon includes it.' },
+  { key: 'batteryPercent', label: 'Battery %', unit: '%', group: 'Energy', color: '#15803D', maxScale: 100, info: 'Battery level reported by the device' },
+  { key: 'batteryTempC', label: 'Battery °C', unit: '°C', group: 'Energy', color: '#EA580C', maxScale: 60, info: 'Battery temperature' },
+  { key: 'batteryCurrentMa', label: 'Battery current mA', unit: 'mA', group: 'Energy', color: '#166534', maxScale: 2000, info: 'Signed current. Negative means the battery is discharging.' },
+  { key: 'cpuFreqMhz', label: 'CPU frequency MHz', unit: 'MHz', group: 'CPU', color: '#1D4ED8', maxScale: 4000, info: 'Mean of the core frequencies the kernel reported' },
+  { key: 'frameP95Ms', label: 'Frame P95 ms', unit: 'ms', group: 'Render', color: '#6D28D9', maxScale: 120, info: '95th percentile frame time from gfxinfo' },
+  { key: 'gpuPercent', label: 'GPU %', unit: '%', group: 'Render', color: '#0F766E', maxScale: 100, info: 'GPU utilization when the device printed it' },
 ];
 
 const GROUPS: Array<{ name: SeriesMeta['group']; color: string }> = [
@@ -119,7 +128,16 @@ export function LiveProfilerView({
     animationsMs: true,
     networkUploadKb: true,
     networkDownloadKb: true,
+    signalDbm: false,
+    diskReadKb: false,
+    diskWriteKb: false,
     energyScore: true,
+    batteryPercent: true,
+    batteryTempC: false,
+    batteryCurrentMa: false,
+    cpuFreqMhz: false,
+    frameP95Ms: false,
+    gpuPercent: false,
   });
 
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -637,6 +655,12 @@ export function LiveProfilerView({
                   {SERIES_CONFIG.filter((s) => s.key !== 'marks' && enabledSeries[s.key]).map((series) => {
                     const segments: string[][] = [];
                     let segment: string[] = [];
+                    const present = visiblePoints
+                      .map((point) => getMetricValue(point, series.key))
+                      .filter((value): value is number => value != null && Number.isFinite(value));
+                    const floor = Math.min(0, ...present, 0);
+                    const ceiling = Math.max(series.maxScale, ...present, 0);
+                    const span = ceiling - floor || 1;
                     visiblePoints.forEach((p, idx) => {
                       const val = getMetricValue(p, series.key);
                       if (val === null || val === undefined) {
@@ -645,7 +669,7 @@ export function LiveProfilerView({
                         return;
                       }
                       const x = visiblePoints.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (visiblePoints.length - 1)) * plotW;
-                      const norm = Math.min(1, Math.max(0, val / series.maxScale));
+                      const norm = Math.min(1, Math.max(0, (val - floor) / span));
                       const y = padTop + plotH - norm * plotH;
                       segment.push(`${x.toFixed(1)},${y.toFixed(1)}`);
                     });

@@ -101,6 +101,18 @@ export function classifyRadio(wifi: string, telephony: string): RadioReading {
   return { networkType: match.generation, radioTechnology: match.name, networkSpeedMbps: null, warnings };
 }
 
+export function parseSignalDbm(wifi: string, telephony: string, networkType: NetworkType | null): number | null {
+  const pick = (text: string, keys: string[]): number | null => {
+    const match = text.match(new RegExp(`(?:^|[^A-Za-z])(?:${keys.join('|')})\\s*[=:]\\s*(-?\\d+)`, 'i'));
+    if (!match) return null;
+    const value = Number(match[1]);
+    return value <= 0 && value >= -160 ? value : null;
+  };
+  if (networkType === 'Wi-Fi') return pick(wifi, ['RSSI', 'rssi']);
+  const cellular = pick(telephony, ['ssRsrp', 'rsrp', 'rssi']);
+  return cellular ?? pick(wifi, ['RSSI', 'rssi']);
+}
+
 export function parseIosRadioText(text: string): RadioReading {
   if (/CTRadioAccessTechnologyNR|radioAccessTechnology\s*=\s*NR|kCTRegistration.*NR/i.test(text)) {
     return classifyRadio('', 'mDataConnectionState=2\nmDataNetworkType=NR');

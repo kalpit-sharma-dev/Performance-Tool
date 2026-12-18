@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseProcIo, screensFromMetrics } from './androidEvents';
+import { ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseProcIo, screensFromMetrics } from './androidEvents';
 import { resolveAdb } from './hostTools';
 import type { MetricPoint } from '../types';
 
@@ -28,6 +28,8 @@ test('batterystats mAh and proc io bytes are read only from the dump text', () =
   assert.equal(parseBatteryMah('no power section'), null);
   const io = parseProcIo('rchar: 10\nread_bytes: 4096\nwrite_bytes: 2048\nsyscr: 3\nsyscw: 1\n');
   assert.equal(io.readBytes, 4096);
+  assert.equal(ioRateKbPerSec(0, 4096, 1000), 4);
+  assert.equal(ioRateKbPerSec(null, 4096, 1000), null);
   assert.equal(io.writeBytes, 2048);
   assert.equal(io.readOps, 3);
 });

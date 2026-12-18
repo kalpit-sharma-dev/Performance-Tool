@@ -1,6 +1,6 @@
 import type { DeviceComponentReading, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
 import { parseFrameHistogram, type FrameHistogram } from './androidEvents';
-import { classifyRadio, componentReadingsForSample } from './deviceComponents';
+import { classifyRadio, componentReadingsForSample, parseGraphicsCounters, parseSignalDbm } from './deviceComponents';
 
 type ChargingState = MetricPoint['chargingState'];
 
@@ -29,6 +29,7 @@ export interface AndroidRawSample {
   procIo?: string;
   batteryStats?: string;
   sensors?: string;
+  cpuFreq?: string;
 }
 
 export interface ParsedAndroidSample {
@@ -418,16 +419,44 @@ export function parseGfxinfo(
   };
 }
 
+export function parseBatteryCurrentMa(text: string): number | null {
+  const match = text.match(/\bcurrent now:\s*(-?\d+)/i);
+  if (!match) return null;
+  const raw = Number(match[1]);
+  if (!Number.isFinite(raw)) return null;
+  return Math.abs(raw) >= 10000 ? Math.round(raw / 1000) : raw;
+}
+
+export function parseBatteryVoltageMv(text: string): number | null {
+  const match = text.match(/\bvoltage:\s*(-?\d+(?:\.\d+)?)/i);
+  if (!match) return null;
+  const raw = Number(match[1]);
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  return raw < 20 ? Math.round(raw * 1000) : Math.round(raw);
+}
+
+export function parseCpuFreqMhz(text: string): number | null {
+  const khz = text
+    .split(/\s+/)
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value > 0 && value < 10_000_000);
+  if (khz.length === 0) return null;
+  const mean = khz.reduce((sum, value) => sum + value, 0) / khz.length;
+  return Math.round(mean / 1000);
+}
+
 export function parseBattery(text: string): {
   level: number | null;
   tempC: number | null;
   chargingState: ChargingState;
   healthCode: number | null;
+  currentMa: number | null;
+  voltageMv: number | null;
   warnings: string[];
 } {
   const warnings: string[] = [];
   if (!text.trim()) {
-    return { level: null, tempC: null, chargingState: 'discharging', healthCode: null, warnings: ['dumpsys battery was empty'] };
+    return { level: null, tempC: null, chargingState: 'discharging', healthCode: null, currentMa: null, voltageMv: null, warnings: ['dumpsys battery was empty'] };
   }
   const levelMatch = text.match(/^  level:\s+(\d+)/m) ?? text.match(/\blevel:\s+(\d+)/);
   const tempMatch = text.match(/^  temperature:\s+(\d+)/m) ?? text.match(/\btemperature:\s+(\d+)/);
@@ -445,6 +474,8 @@ export function parseBattery(text: string): {
     tempC: tempMatch ? round(Number(tempMatch[1]) / 10, 1) : null,
     chargingState,
     healthCode: healthMatch ? Number(healthMatch[1]) : null,
+    currentMa: parseBatteryCurrentMa(text),
+    voltageMv: parseBatteryVoltageMv(text),
     warnings,
   };
 }
@@ -543,6 +574,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     return { ok: false, warnings };
   }
 
+  const graphics = parseGraphicsCounters(raw.gfxinfo);
   const energyScore = round(
     cpu.appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
     1
@@ -590,6 +622,11 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       networkType: network.networkType,
       radioTechnology: network.radioTechnology,
       networkSpeedMbps: network.networkSpeedMbps,
+      batteryCurrentMa: battery.currentMa,
+      batteryVoltageMv: battery.voltageMv,
+      signalDbm: parseSignalDbm(raw.wifi, raw.telephony, network.networkType),
+      cpuFreqMhz: parseCpuFreqMhz(raw.cpuFreq ?? ''),
+      gpuPercent: graphics.gpuPercent,
       activeScreen: screen.screen,
     },
     components: componentReadingsForSample({

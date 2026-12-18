@@ -7,6 +7,7 @@ import {
   parseDisplayRefreshHz,
   parseGraphicsCounters,
   parseIosRadioText,
+  parseSignalDbm,
   parseSensorService,
   parseThermalComponents,
 } from './deviceComponents';
@@ -22,6 +23,9 @@ test('cellular generations stay on the radio the device named', () => {
   assert.equal(unknown.radioTechnology, 'type 99');
   assert.equal(classifyRadio('curState = CONNECTED\nLink speed: 144Mbps', 'mDataNetworkType=13').networkType, 'Wi-Fi');
   assert.equal(classifyRadio('', 'mDataConnectionState=0').networkType, 'Offline');
+  assert.equal(parseSignalDbm('RSSI: -48', 'rssi=-90', 'Wi-Fi'), -48);
+  assert.equal(parseSignalDbm('', 'mSignalStrength rsrp=-102 rssi=-81', '4G'), -102);
+  assert.equal(parseSignalDbm('rssi=4', 'mDataNetworkType=13', '4G'), null);
 });
 
 test('iPhone syslog radio tokens map to the same generations', () => {

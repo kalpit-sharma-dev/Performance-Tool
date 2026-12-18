@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Camera, Cpu, HardDrive } from 'lucide-react';
 import { detectMemoryLeak, formatOffsetTime } from '../lib/analytics';
 import type { MetricPoint, SessionData } from '../lib/types';
+import { TimeSeriesChart } from './TimeSeriesChart';
 
 function heapSegments(
   metrics: MetricPoint[],
@@ -131,6 +132,23 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <Camera className="h-3.5 w-3.5" />
           Capture Heap Snapshot
         </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <TimeSeriesChart
+          title="App and device CPU"
+          unit="%"
+          series={[
+            { label: 'App', color: '#2563EB', values: session.metrics.map((point) => point.appCpuPercent) },
+            { label: 'Device', color: '#0284C7', values: session.metrics.map((point) => point.deviceCpuPercent) },
+          ]}
+        />
+        <TimeSeriesChart
+          title="CPU frequency"
+          unit="MHz"
+          note="Mean of the frequencies scaling_cur_freq reported. Empty on iPhone."
+          series={[{ label: 'Mean frequency', color: '#1D4ED8', values: session.metrics.map((point) => point.cpuFreqMhz) }]}
+        />
       </div>
 
       {/* CPU Section */}

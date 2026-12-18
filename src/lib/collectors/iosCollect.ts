@@ -21,6 +21,8 @@ export interface IosBatteryReading {
   percent: number | null;
   tempC: number | null;
   chargingState: 'charging' | 'discharging' | 'full' | null;
+  currentMa: number | null;
+  voltageMv: number | null;
 }
 
 export interface IosUrlLoad {
@@ -182,10 +184,14 @@ export function parseBatteryDomain(battery: Record<string, string>): IosBatteryR
   const fully = /^(true|yes|1)$/i.test(battery.FullyCharged ?? '');
   const charging = /^(true|yes|1)$/i.test(battery.BatteryIsCharging ?? '');
   const discharging = /^(false|no|0)$/i.test(battery.BatteryIsCharging ?? '');
+  const currentMa = finite(battery.InstantAmperage);
+  const voltage = finite(battery.Voltage);
   return {
     percent: percent != null && percent >= 0 && percent <= 100 ? percent : null,
     tempC,
     chargingState: fully ? 'full' : charging ? 'charging' : discharging ? 'discharging' : null,
+    currentMa: currentMa != null && Math.abs(currentMa) < 10000 ? Math.round(currentMa) : null,
+    voltageMv: voltage != null && voltage > 0 && voltage < 20000 ? Math.round(voltage) : null,
   };
 }
 

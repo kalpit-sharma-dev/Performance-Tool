@@ -95,6 +95,13 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.viewCount, 86);
     assert.equal(parsed.point.activityCount, 2);
     assert.equal(parsed.point.networkType, 'Wi-Fi');
+    assert.equal(parsed.point.batteryCurrentMa, -(280 + index * 25));
+    assert.equal(parsed.point.batteryVoltageMv, 4120 - index * 8);
+    assert.equal(parsed.point.signalDbm, -42 - index);
+    assert.equal(parsed.point.gpuPercent, 18 + index * 4);
+    assert.equal(parsed.point.cpuFreqMhz, Math.round((1_800_000 + index * 80_000 + 1_200_000 + index * 40_000) / 2 / 1000));
+    assert.ok(parsed.components.some((row) => row.group === 'thermal' && row.name === 'cpu-0'));
+    assert.ok(parsed.components.some((row) => row.group === 'sensor' && row.name.includes('Accelerometer')));
     assert.ok(parsed.point.energyScore != null && parsed.point.energyScore > 0);
     assert.ok(parsed.memoryByComponent.some((slice) => slice.component === 'Java Heap' && slice.allocatedMb > 0));
     assert.ok(parsed.threadSamples.some((thread) => thread.name === 'RenderThread' && thread.cpuPercent > 0));

@@ -33,6 +33,11 @@ A value is stored only when the device command or the app’s own post contained
 | Sensors | `dumpsys sensorservice` active sensors, type, rated power, and the batch period the app requested | Not in the sample capture | Uncollected. Motion streams are not sampled as a live rate |
 | GPU frame time | `50th gpu percentile` in gfxinfo, or a graphics frame time when that line exists | Same parser | pymobiledevice3 graphics sample when it includes a frame time or utilization |
 | iPhone jank | Android `Janky frames`, or frames in PROFILEDATA that missed the refresh deadline | Same parser | Frames below the display refresh during the one-second Core Animation FPS sample, only when the refresh rate was also read |
+| Battery current and voltage | `dumpsys battery` `current now` (microamps, stored as mA) and `voltage` | Same parser | libimobiledevice `InstantAmperage` and `Voltage` |
+| Signal strength | Wi-Fi `RSSI` while Wi-Fi is connected, otherwise cellular `rsrp` or `rssi` | Same parser | Uncollected. Syslog radio tokens name the generation, not dBm |
+| CPU frequency | Mean of `/sys/devices/system/cpu/cpuN/cpufreq/scaling_cur_freq` | Same parser | Uncollected |
+| GPU utilization | `GPU utilization` in gfxinfo, when that line exists | Same parser | pymobiledevice3 graphics sample when it includes utilization |
+| Disk rate | `/proc/<pid>/io` byte delta, KB/s after the first sample | Same parser | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 
 ## Not collected through adb or libimobiledevice
 

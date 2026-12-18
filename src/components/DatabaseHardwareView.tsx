@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Database, HardDrive, Radio, ShieldCheck } from 'lucide-react';
 import { formatOffsetTime, summarizeStorageQueries } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
+import { TimeSeriesChart } from './TimeSeriesChart';
 
 interface DatabaseHardwareViewProps {
   session: SessionData;
@@ -28,6 +29,16 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
           SQLite / Room query latency, file I/O volume, cache efficiency, and authorized hardware/sensor acquisition durations
         </p>
       </div>
+
+      <TimeSeriesChart
+        title="File read and write rate"
+        unit="KB/s"
+        note="Rates come from /proc/<pid>/io on Android and from sysmon disk bytes on iPhone. The first sample has no delta."
+        series={[
+          { label: 'Read', color: '#B45309', values: session.metrics.map((point) => point.diskReadKb) },
+          { label: 'Write', color: '#78350F', values: session.metrics.map((point) => point.diskWriteKb) },
+        ]}
+      />
 
       {/* Storage & Database KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

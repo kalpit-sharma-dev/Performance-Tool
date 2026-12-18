@@ -25,6 +25,8 @@ Session name, device, package, version, and collector source. Four cards:
 
 The score is a weighted composite of CPU, memory, render, network, and stability. Network is left out of the weight when the session has no API calls. An empty metric series scores N/A.
 
+**Session graphs** sit under the score. Each chart is drawn only when that signal has at least one sample: CPU, CPU frequency, memory, FPS, jank, frame percentiles, layout and draw, GPU, battery level, temperature, current, voltage, network rate, signal, disk rate, energy, API latency, thermal zones, and active sensor rates. Signals the capture did not include are listed under the grid. A gap in a line is a sample that omitted that field.
+
 The incident panel is built from samples that crossed a threshold. It names the measured CPU, memory, jank, or API call. It does not invent a method stack. Alerts can be acknowledged or exported as CSV.
 
 The SDK table lists only SDK timings stored on the session. USB profiling does not create those rows.
@@ -50,17 +52,17 @@ This is where a capture starts.
 - **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings. The PNG is shown on **UI, Logs & Crashes**. Other sessions get a refusal and no bookmark is stored
 - **System Trace (Perfetto)** on an Android adb session. The `.pftrace` is listed on **Perfetto Trace**. iPhone and replay sessions are refused, and no illustrated timeline is stored
 - Bookmark form: a label and an optional note, stored on the timeline
-- The chart plots the series you enable in the right-hand metric list. A gap is left where a sample did not include that field
+- The chart plots the series you enable in the right-hand metric list. Battery level is on by default with CPU, memory, FPS, and network. Frequency, GPU, frame P95, current, signal, and disk rate are in the same list and start off. A gap is left where a sample did not include that field. Negative battery current stays on the chart.
 
 iPhone sessions sample battery, and process CPU, memory, display FPS, and network when pymobiledevice3 can read them. Jank counts stay empty.
 
 ## CPU & Memory
 
-App CPU, device CPU, per-core bars when `/proc/stat` produced a delta, thread samples, PSS, Java heap, and native heap. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
+App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, PSS, Java heap, and native heap follow. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
 
 ## Battery & Network
 
-Battery level, drain across the session, temperature, charging state, thermal state, and app mAh from `dumpsys batterystats` when that dump was read. The energy score is labeled as an estimate.
+Battery level, temperature, and signed current share one chart, each on its own scale. A second chart shows upload, download, and signal. Drain, charging state, thermal state, and app mAh from `dumpsys batterystats` stay in the cards when that dump was read. The energy score is labeled as an estimate.
 
 Upload and download totals come from UID byte counters after two samples. The component power split (CPU versus radio versus display) is not shown, because these counters do not provide it.
 

@@ -114,6 +114,20 @@ export interface MetricPoint {
   /** Raw radio name from the device, such as LTE, NR, EDGE, or Wi-Fi. */
   radioTechnology?: string | null;
   networkSpeedMbps: number | null;
+  /** Signed battery current in milliamps. Negative means the battery is discharging. */
+  batteryCurrentMa?: number | null;
+  /** Battery voltage in millivolts. */
+  batteryVoltageMv?: number | null;
+  /** Wi-Fi RSSI, or cellular RSRP/RSSI, in dBm. */
+  signalDbm?: number | null;
+  /** Mean of the CPU frequencies the kernel reported, in MHz. */
+  cpuFreqMhz?: number | null;
+  /** GPU utilization percent, when gfxinfo or a graphics sample included it. */
+  gpuPercent?: number | null;
+  /** App file read rate for this sample, KB/s. */
+  diskReadKb?: number | null;
+  /** App file write rate for this sample, KB/s. */
+  diskWriteKb?: number | null;
   activeScreen: string;
 }
 
@@ -609,4 +623,13 @@ export type MetricSeriesKey =
   | 'animationsMs'
   | 'networkUploadKb'
   | 'networkDownloadKb'
-  | 'energyScore';
+  | 'energyScore'
+  | 'batteryPercent'
+  | 'batteryTempC'
+  | 'batteryCurrentMa'
+  | 'frameP95Ms'
+  | 'gpuPercent'
+  | 'cpuFreqMhz'
+  | 'signalDbm'
+  | 'diskReadKb'
+  | 'diskWriteKb';

@@ -29,8 +29,8 @@ function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
 
 export function buildCsvBundle(session: SessionData): Record<string, string> {
   const cpuCsv = toCsv(
-    ['timestamp', 'offset_ms', 'app_cpu_percent', 'device_cpu_percent', 'threads', 'active_screen'],
-    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.appCpuPercent, m.deviceCpuPercent ?? 'UNAVAILABLE', m.threads, m.activeScreen])
+    ['timestamp', 'offset_ms', 'app_cpu_percent', 'device_cpu_percent', 'cpu_freq_mhz', 'threads', 'active_screen'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.appCpuPercent, m.deviceCpuPercent ?? 'UNAVAILABLE', m.cpuFreqMhz ?? '', m.threads, m.activeScreen])
   );
 
   const memoryCsv = toCsv(
@@ -50,13 +50,13 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
   );
 
   const batteryCsv = toCsv(
-    ['timestamp', 'offset_ms', 'energy_score_pts', 'battery_percent', 'battery_temp_c', 'thermal_state', 'charging_state'],
-    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.energyScore, m.batteryPercent, m.batteryTempC, m.thermalState, m.chargingState])
+    ['timestamp', 'offset_ms', 'energy_score_pts', 'battery_percent', 'battery_temp_c', 'battery_current_ma', 'battery_voltage_mv', 'thermal_state', 'charging_state'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.energyScore, m.batteryPercent, m.batteryTempC, m.batteryCurrentMa ?? '', m.batteryVoltageMv ?? '', m.thermalState, m.chargingState])
   );
 
   const networkCsv = toCsv(
-    ['timestamp', 'offset_ms', 'network_type', 'radio_technology', 'speed_mbps', 'upload_kb', 'download_kb'],
-    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.networkType, m.radioTechnology ?? '', m.networkSpeedMbps, m.networkUploadKb, m.networkDownloadKb])
+    ['timestamp', 'offset_ms', 'network_type', 'radio_technology', 'speed_mbps', 'signal_dbm', 'upload_kb', 'download_kb', 'disk_read_kb_s', 'disk_write_kb_s'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.networkType, m.radioTechnology ?? '', m.networkSpeedMbps, m.signalDbm ?? '', m.networkUploadKb, m.networkDownloadKb, m.diskReadKb ?? '', m.diskWriteKb ?? ''])
   );
 
   const apiCsv = toCsv(
@@ -82,8 +82,8 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
   );
 
   const uiCsv = toCsv(
-    ['timestamp', 'offset_ms', 'fps', 'render_janks', 'layout_measure_ms', 'draw_time_ms', 'input_events_ms', 'animations_ms', 'active_screen'],
-    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.fps, m.renderJanks, m.layoutMeasureMs, m.drawTimeMs, m.inputEventsMs, m.animationsMs, m.activeScreen])
+    ['timestamp', 'offset_ms', 'fps', 'render_janks', 'frame_p50_ms', 'frame_p95_ms', 'gpu_percent', 'layout_measure_ms', 'draw_time_ms', 'input_events_ms', 'animations_ms', 'active_screen'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.fps, m.renderJanks, m.frameP50Ms ?? '', m.frameP95Ms ?? '', m.gpuPercent ?? '', m.layoutMeasureMs, m.drawTimeMs, m.inputEventsMs, m.animationsMs, m.activeScreen])
   );
 
   const logsCsv = toCsv(
@@ -173,6 +173,10 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   const cpuSvg = buildSvgPolyline(session.metrics.map((m) => m.appCpuPercent), 760, 160, 300, '#2563EB');
   const memSvg = buildSvgPolyline(session.metrics.map((m) => m.appMemoryMb), 760, 160, 900, '#B45309');
   const fpsSvg = buildSvgPolyline(session.metrics.map((m) => m.fps), 760, 160, 65, '#7C3AED');
+  const batterySvg = buildSvgPolyline(session.metrics.map((m) => m.batteryPercent), 360, 120, 100, '#16A34A');
+  const currentSvg = buildSvgPolyline(session.metrics.map((m) => m.batteryCurrentMa == null ? null : Math.abs(m.batteryCurrentMa)), 360, 120, 2000, '#15803D');
+  const jankSvg = buildSvgPolyline(session.metrics.map((m) => m.renderJanks), 360, 120, 40, '#7C3AED');
+  const netSvg = buildSvgPolyline(session.metrics.map((m) => m.networkDownloadKb), 360, 120, 600, '#DC2626');
 
   return `<!doctype html>
 <html lang="en">
@@ -243,6 +247,12 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
       ${memSvg}
       ${fpsSvg}
     </svg>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px;">
+      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Battery %</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${batterySvg}</svg></div>
+      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Battery current magnitude (mA)</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${currentSvg}</svg></div>
+      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Janky frames</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${jankSvg}</svg></div>
+      <div><div style="font-size:12px;color:#475569;margin-bottom:4px;">Download KB/s</div><svg viewBox="0 0 360 120" width="100%" height="120" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">${netSvg}</svg></div>
+    </div>
     <table id="samplesTable" style="margin-top:12px;">
       <thead><tr><th>Offset</th><th>Screen</th><th>App CPU</th><th>Memory PSS</th><th>FPS</th><th>Energy</th></tr></thead>
       <tbody>

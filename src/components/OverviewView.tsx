@@ -10,6 +10,7 @@ import {
 } from '../lib/analytics';
 import { triggerDownload } from '../lib/exporters';
 import type { PerformanceScoreWeights, SessionData } from '../lib/types';
+import { SessionDashboard } from './TimeSeriesChart';
 
 interface OverviewViewProps {
   session: SessionData;
@@ -204,6 +205,8 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           <span className="text-slate-600">Stability: <strong>{perfScore.breakdown.stabilityScore}</strong></span>
         </div>
       </div>
+
+      <SessionDashboard session={session} />
 
       {/* Correlated Incident + Active Alerts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

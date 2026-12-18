@@ -1,6 +1,7 @@
 import { BatteryCharging, Globe, Thermometer } from 'lucide-react';
 import { computePercentiles, formatOffsetTime } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
+import { TimeSeriesChart } from './TimeSeriesChart';
 
 function latestComponents(rows: NonNullable<SessionData['componentReadings']>) {
   const byName = new Map<string, (typeof rows)[number]>();
@@ -107,6 +108,31 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             DL {downloadSamples.length ? `${(totalDownloadKb / 1024).toFixed(2)} MB` : 'UNAVAIL'} · UL {uploadSamples.length ? `${(totalUploadKb / 1024).toFixed(2)} MB` : 'UNAVAIL'} · {latest?.networkType ?? 'Unknown'}
           </p>
         </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <TimeSeriesChart
+          title="Battery, temperature, and current"
+          unit="mixed"
+          independentScale
+          note="Each line uses its own scale. Level is percent, temperature is °C, and current is signed mA."
+          series={[
+            { label: 'Battery %', color: '#16A34A', values: metrics.map((point) => point.batteryPercent) },
+            { label: 'Temperature °C', color: '#EA580C', values: metrics.map((point) => point.batteryTempC) },
+            { label: 'Current mA', color: '#15803D', values: metrics.map((point) => point.batteryCurrentMa) },
+          ]}
+        />
+        <TimeSeriesChart
+          title="Radio throughput and signal"
+          unit="mixed"
+          independentScale
+          note="Each line uses its own scale. Throughput is KB/s. Signal is dBm and stays empty until the radio dump includes RSSI or RSRP."
+          series={[
+            { label: 'Download KB/s', color: '#DC2626', values: metrics.map((point) => point.networkDownloadKb) },
+            { label: 'Upload KB/s', color: '#F97316', values: metrics.map((point) => point.networkUploadKb) },
+            { label: 'Signal dBm', color: '#BE123C', values: metrics.map((point) => point.signalDbm) },
+          ]}
+        />
       </div>
 
       {/* Power Attribution & Latency Percentiles */}
