@@ -610,13 +610,14 @@ export default function App() {
       };
     }
 
-    if (activeSession.collector?.transport !== 'adb' || !activeSession.collector.serial) {
+    const transport = activeSession.collector?.transport;
+    if ((transport !== 'adb' && transport !== 'ios') || !activeSession.collector?.serial) {
       return {
         ok: false,
         message:
           kind === 'screenshot'
-            ? 'Screenshots are taken with adb screencap on a connected Android session. This session has no Android collector, so nothing was saved.'
-            : 'A Perfetto trace is captured from a connected Android device. This session has no Android collector, so no trace was generated.',
+            ? 'Screenshots are taken from a connected Android or iPhone session. This session has no device collector, so nothing was saved.'
+            : 'A system trace is captured from a connected Android or iPhone session. This session has no device collector, so nothing was generated.',
       };
     }
 

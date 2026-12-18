@@ -24,15 +24,20 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
 
   const metrics = session.metrics;
   const latest = metrics[metrics.length - 1];
-  const avgCpu = metrics.length
-    ? (metrics.reduce((sum, m) => sum + m.appCpuPercent, 0) / metrics.length).toFixed(1)
-    : 'N/A';
-  const peakCpu = metrics.length ? Math.max(...metrics.map((m) => m.appCpuPercent)).toFixed(1) : 'N/A';
-  const peakMem = metrics.length ? Math.max(...metrics.map((m) => m.appMemoryMb)).toFixed(1) : 'N/A';
-  const avgFps = metrics.length
-    ? (metrics.reduce((sum, m) => sum + m.fps, 0) / metrics.length).toFixed(1)
-    : 'N/A';
-  const totalJanks = metrics.reduce((sum, m) => sum + m.renderJanks, 0);
+  const average = (values: Array<number | null | undefined>) => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? (present.reduce((sum, value) => sum + value, 0) / present.length).toFixed(1) : 'N/A';
+  };
+  const peak = (values: Array<number | null | undefined>) => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? Math.max(...present).toFixed(1) : 'N/A';
+  };
+  const avgCpu = average(metrics.map((m) => m.appCpuPercent));
+  const peakCpu = peak(metrics.map((m) => m.appCpuPercent));
+  const peakMem = peak(metrics.map((m) => m.appMemoryMb));
+  const avgFps = average(metrics.map((m) => m.fps));
+  const jankSamples = metrics.map((m) => m.renderJanks).filter((value): value is number => value != null);
+  const totalJanks = jankSamples.length ? jankSamples.reduce((sum, value) => sum + value, 0) : null;
 
   const leak = detectMemoryLeak(metrics);
   const viewCount = [...metrics].reverse().find((point) => point.viewCount != null)?.viewCount ?? null;
@@ -120,7 +125,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 whitespace-nowrap">{peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</span>
             <span className={`text-xs font-semibold whitespace-nowrap ${leak.suspected ? 'text-red-600' : 'text-emerald-600'}`}>
-              {metrics.length < 4 ? 'Not enough samples' : leak.suspected ? `Suspected leak (+${leak.growthPercent}%)` : 'Baseline stable'}
+              {metrics.filter((point) => point.appMemoryMb != null).length < 4 ? 'Not enough samples' : leak.suspected ? `Suspected leak (+${leak.growthPercent}%)` : 'Baseline stable'}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -138,7 +143,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">{avgFps === 'N/A' ? 'N/A' : `${avgFps} FPS`}</span>
-            <span className="text-xs font-mono tabular-nums text-slate-500">{totalJanks} total janks</span>
+            <span className="text-xs font-mono tabular-nums text-slate-500">{totalJanks == null ? 'Janks N/A' : `${totalJanks} total janks`}</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             Frame P95 {latest?.frameP95Ms == null ? 'N/A' : `${latest.frameP95Ms}ms`} · API P95 {session.apis.length === 0 ? 'N/A' : `${apiPercentiles.p95} ms`} · {session.crashes.length} Crash/ANR
@@ -192,9 +197,9 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             </span>
             <span className="text-slate-500 font-sans font-semibold">{perfScore.grade}</span>
           </div>
-          <span className="text-slate-600">CPU: <strong>{perfScore.breakdown.cpuScore}</strong></span>
-          <span className="text-slate-600">Mem: <strong>{perfScore.breakdown.memoryScore}</strong></span>
-          <span className="text-slate-600">Render: <strong>{perfScore.breakdown.renderScore}</strong></span>
+          <span className="text-slate-600">CPU: <strong>{perfScore.breakdown.cpuScore ?? 'N/A'}</strong></span>
+          <span className="text-slate-600">Mem: <strong>{perfScore.breakdown.memoryScore ?? 'N/A'}</strong></span>
+          <span className="text-slate-600">Render: <strong>{perfScore.breakdown.renderScore ?? 'N/A'}</strong></span>
           <span className="text-slate-600">Net: <strong>{perfScore.breakdown.networkScore == null ? 'N/A' : perfScore.breakdown.networkScore}</strong></span>
           <span className="text-slate-600">Stability: <strong>{perfScore.breakdown.stabilityScore}</strong></span>
         </div>

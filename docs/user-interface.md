@@ -52,7 +52,7 @@ This is where a capture starts.
 - Bookmark form: a label and an optional note, stored on the timeline
 - The chart plots the series you enable in the right-hand metric list. A gap is left where a sample did not include that field
 
-iPhone sessions show a badge that CPU, memory, and FPS are not collected.
+iPhone sessions sample battery, and process CPU, memory, display FPS, and network when pymobiledevice3 can read them. Jank counts stay empty.
 
 ## CPU & Memory
 

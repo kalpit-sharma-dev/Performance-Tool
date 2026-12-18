@@ -11,7 +11,7 @@ Full documentation is in [docs/](docs/README.md).
 - Node.js 22
 - A browser
 - Android profiling: [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`)
-- iPhone listing: `idevice_id` and `ideviceinfo` from libimobiledevice. On a Mac, Xcode’s `xcrun devicectl` is used when those tools are missing.
+- iPhone profiling: libimobiledevice (`idevice_id`, `ideviceinfo`, `idevicesyslog`, `ideviceinstaller`) and `pymobiledevice3` (`pip install pymobiledevice3`) with Developer Mode on. On a Mac, Xcode’s `xcrun devicectl` can list a phone when libimobiledevice is missing. Listing alone does not collect CPU or FPS.
 
 Neither `adb` nor libimobiledevice is required to open the UI or replay the sample capture.
 
@@ -61,7 +61,7 @@ $env:ADB_PATH = "C:\Android\platform-tools\adb.exe"
 npm run dev
 ```
 
-iPhone listing uses `idevice_id.exe` and `ideviceinfo.exe` on `PATH`.
+iPhone listing uses `idevice_id.exe` and `ideviceinfo.exe` on `PATH`. CPU, memory, FPS, screenshots, and stackshots also need `pymobiledevice3` on `PATH` or `py -m pymobiledevice3`.
 
 Production:
 

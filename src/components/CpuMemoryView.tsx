@@ -33,7 +33,7 @@ interface HeapSnapshot {
   id: string;
   label: string;
   offsetMs: number;
-  pssMb: number;
+  pssMb: number | null;
   dalvikMb: number | null;
   nativeMb: number | null;
   retainedObjects: number | null;
@@ -89,7 +89,8 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
 
   const measuredCores = latest?.perCoreCpuPercent?.filter((value): value is number => typeof value === 'number') ?? [];
 
-  const maxMem = Math.max(900, ...metrics.map((m) => m.appMemoryMb));
+  const memoryValues = metrics.map((m) => m.appMemoryMb).filter((value): value is number => value != null);
+  const maxMem = Math.max(900, ...(memoryValues.length ? memoryValues : [0]));
   const gcSamples = metrics.map((m) => m.gcCount).filter((value): value is number => value != null);
   const pauseSamples = metrics.map((m) => m.gcPauseMs).filter((value): value is number => value != null);
   const totalGcCount = gcSamples.reduce((sum, value) => sum + value, 0);
@@ -448,14 +449,14 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
               <tbody className="divide-y divide-slate-100">
                 {snapshots.map((snap, idx) => {
                   const basePss = snapshots[0]?.pssMb ?? snap.pssMb;
-                  const delta = snap.pssMb - basePss;
+                  const delta = snap.pssMb == null || basePss == null ? null : snap.pssMb - basePss;
                   return (
                     <tr key={snap.id} className="hover:bg-slate-50">
                       <td className="py-2.5 pr-3 font-medium text-slate-900">{snap.label}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-500">{formatOffsetTime(snap.offsetMs)}</td>
                       <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-900">
-                        {snap.pssMb.toFixed(1)}
-                        {idx > 0 && (
+                        {snap.pssMb == null ? 'N/A' : snap.pssMb.toFixed(1)}
+                        {idx > 0 && delta != null && (
                           <span className={`ml-1 text-[11px] ${delta > 40 ? 'text-red-600' : 'text-slate-500'}`}>
                             ({delta >= 0 ? '+' : ''}{delta.toFixed(0)})
                           </span>

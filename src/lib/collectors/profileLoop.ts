@@ -24,7 +24,19 @@ import {
   splitMarkedSections,
   type AndroidRawSample,
 } from './androidParse';
-import { deviceFromIosInfo, iosBatteryPercent, IOS_COLLECTION_LIMIT, parseIosDeviceList, parseKeyValueDump } from './iosParse';
+import {
+  bytesPerIntervalToKb,
+  matchAppProcess,
+  parseBatteryDomain,
+  parseFpsText,
+  parseInstalledApps,
+  parseIosCrashLines,
+  parseIosUrlLoads,
+  parseNetworkCounters,
+  parseSysmonProcesses,
+  parseSysmonSystem,
+} from './iosCollect';
+import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
 import { buildReplaySample, REPLAY_FRAME_COUNT, REPLAY_PACKAGE } from './replayCapture';
 
 export interface ProfileStore {
@@ -52,6 +64,7 @@ interface ActiveJob {
   samplesTaken: number;
   warned: Set<string>;
   seenLogs: Set<string>;
+  iosProcessName: string | null;
   timer: ReturnType<typeof setInterval> | null;
 }
 
@@ -214,7 +227,7 @@ export async function scanHostDevices(): Promise<{
       for (const row of parseDevicectlList(String(listed.stdout))) {
         if (devices.some((device) => device.deviceId === row.udid)) continue;
         devices.push(deviceFromIosInfo({ UniqueDeviceID: row.udid, DeviceName: row.name, ProductVersion: row.version }, {}));
-        notes.push(`${row.name || row.udid} was listed by devicectl. Battery and syslog need libimobiledevice. Process CPU, memory, and FPS stay uncollected without Instruments.`);
+        notes.push(`${row.name || row.udid} was listed by devicectl. Battery and syslog need libimobiledevice. CPU, memory, and FPS need pymobiledevice3 with Developer Mode.`);
       }
     }
   }
@@ -513,7 +526,7 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   job.samplesTaken += 1;
   noteScreen(session, parsed.screen, offsetMs);
   session.screens = screensFromMetrics(session.metrics);
-  const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
+  const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb ?? 0;
   const freshAlerts = evaluatePointAlerts(point, baseline, requireStore().readSettings().thresholds).filter(
     (alert) => !session.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
   );
@@ -651,7 +664,7 @@ async function appendReplaySample(job: ActiveJob, session: SessionData): Promise
   session.memoryByComponent = parsed.memoryByComponent;
   noteScreen(session, parsed.screen, offsetMs);
   session.screens = screensFromMetrics(session.metrics);
-  const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
+  const baseline = session.metrics[0]?.appMemoryMb ?? point.appMemoryMb ?? 0;
   const freshAlerts = evaluatePointAlerts(point, baseline, requireStore().readSettings().thresholds).filter(
     (alert) => !session.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
   );
@@ -690,7 +703,7 @@ async function tick(sessionId: string): Promise<void> {
       job.nextAt = Date.now() + Math.max(250, session.samplingIntervalMs);
       if (job.kind === 'capture-replay') await appendReplaySample(job, session);
       else if (job.kind === 'adb') await appendAndroidSample(job, session);
-      else await appendIosNote(job, session);
+      else await appendIosSample(job, session);
       requireStore().writeSession(session);
     });
   } finally {
@@ -710,28 +723,267 @@ function parseDevicectlList(text: string): Array<{ udid: string; name: string; v
   return rows;
 }
 
-async function appendIosNote(job: ActiveJob, session: SessionData): Promise<void> {
-  const offsetMs = (session.metrics.at(-1)?.offsetMs ?? 0) + session.samplingIntervalMs;
+let pymobiledevicePrefix: string[] | null | undefined;
+
+async function resolvePymobiledevice(): Promise<string[] | null> {
+  if (pymobiledevicePrefix !== undefined) return pymobiledevicePrefix;
+  const direct = resolveHostTool('pymobiledevice3');
+  const probe = await execCommand(direct, ['--help'], 4000);
+  if (!probe.missing) {
+    pymobiledevicePrefix = [direct];
+    return pymobiledevicePrefix;
+  }
+  const python = process.platform === 'win32' ? 'py' : 'python3';
+  const module = await execCommand(python, ['-m', 'pymobiledevice3', '--help'], 6000);
+  pymobiledevicePrefix = !module.missing && module.code === 0 ? [python, '-m', 'pymobiledevice3'] : null;
+  return pymobiledevicePrefix;
+}
+
+async function runPymobiledevice(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number; missing: boolean }> {
+  const prefix = await resolvePymobiledevice();
+  if (!prefix) return { stdout: '', stderr: 'pymobiledevice3 was not found', code: 1, missing: true };
+  const result = await execCommand(prefix[0], [...prefix.slice(1), ...args], timeoutMs);
+  return { stdout: String(result.stdout), stderr: result.stderr, code: result.code, missing: result.missing };
+}
+
+function toolFailure(result: { stderr: string; missing: boolean }, fallback: string): string {
+  if (result.missing) return fallback;
+  const line = result.stderr.split('\n').map((item) => item.trim()).find((item) => item.length > 0);
+  return (line || fallback).slice(0, 280);
+}
+
+async function appendIosSample(job: ActiveJob, session: SessionData): Promise<void> {
+  const started = Date.now();
   if (!job.serial) return;
-  const infoBin = resolveHostTool('ideviceinfo');
-  const battery = await execCommand(infoBin, ['-u', job.serial, '-q', 'com.apple.mobile.battery'], 5000);
-  const level = battery.code === 0 ? iosBatteryPercent(parseKeyValueDump(String(battery.stdout))) : null;
-  if (level != null) session.device.batteryLevelPct = level;
-  const message = level === null ? IOS_COLLECTION_LIMIT : `${IOS_COLLECTION_LIMIT} Battery level read from the device: ${level}%.`;
-  rememberWarnings(job, session, [message], offsetMs);
-  const syslog = await execCommand(resolveHostTool('idevicesyslog'), ['-u', job.serial], 1500);
-  const lines = String(syslog.stdout)
+  const offsetMs = session.metrics.length === 0 ? 0 : session.metrics[session.metrics.length - 1].offsetMs + session.samplingIntervalMs;
+  const warnings: string[] = [];
+  const serial = job.serial;
+  const batteryDump = await execCommand(resolveHostTool('ideviceinfo'), ['-u', serial, '-q', 'com.apple.mobile.battery'], 5000);
+  const battery = batteryDump.code === 0 ? parseBatteryDomain(parseKeyValueDump(String(batteryDump.stdout))) : parseBatteryDomain({});
+  if (batteryDump.missing) warnings.push('ideviceinfo was not found. Install libimobiledevice to read iPhone battery.');
+  else if (batteryDump.code !== 0) warnings.push(toolFailure(batteryDump, 'ideviceinfo could not read the battery domain.'));
+  if (battery.percent != null) session.device.batteryLevelPct = battery.percent;
+
+  if (!job.iosProcessName) {
+    const listed = await runPymobiledevice(['apps', 'list', '--udid', serial], 8000);
+    const installer = listed.missing
+      ? await execCommand(resolveHostTool('ideviceinstaller'), ['-u', serial, '-l'], 8000)
+      : { stdout: '', code: 1, missing: true, stderr: '' };
+    const apps = parseInstalledApps(`${listed.stdout}\n${String(installer.stdout ?? '')}`);
+    const match = apps.find((app) => app.packageName === job.packageName);
+    if (match) {
+      job.iosProcessName = match.appName;
+      session.application.appName = match.appName || session.application.appName;
+      if (match.versionName) session.application.version = match.versionName;
+    }
+  }
+
+  const sysmon = await runPymobiledevice(['developer', 'dvt', 'sysmon', 'process', 'single', '--udid', serial], 12000);
+  if (sysmon.missing) {
+    warnings.push('pymobiledevice3 is not installed. Process CPU, memory, FPS, network, screenshots, and stackshots stay uncollected. pip install pymobiledevice3, then enable Developer Mode.');
+  } else if (sysmon.code !== 0 && !sysmon.stdout.includes('cpuUsage')) {
+    warnings.push(toolFailure(sysmon, 'sysmon did not return a process snapshot. Developer Mode and a mounted developer disk image are required.'));
+  }
+  const processes = parseSysmonProcesses(sysmon.stdout);
+  const app = matchAppProcess(processes, [job.packageName, job.iosProcessName ?? '', session.application.appName]);
+  if (processes.length > 0 && !app) {
+    warnings.push(`sysmon listed ${processes.length} processes and none matched ${job.packageName}. Load apps and profile the installed bundle id.`);
+  }
+  if (app?.pid) session.application.pid = app.pid;
+
+  const systemDump = sysmon.missing ? null : await runPymobiledevice(['developer', 'dvt', 'sysmon', 'system', '--udid', serial], 8000);
+  const system = parseSysmonSystem(systemDump?.stdout ?? '');
+  const fpsDump = sysmon.missing ? null : await runPymobiledevice(['developer', 'dvt', 'fps', '--udid', serial], 2500);
+  const fps = parseFpsText(fpsDump?.stdout ?? '');
+  if (fpsDump && !fpsDump.missing && fps == null && fpsDump.code !== 0) {
+    warnings.push(toolFailure(fpsDump, 'Core Animation FPS was not returned.'));
+  }
+
+  let uploadKb: number | null = null;
+  let downloadKb: number | null = null;
+  if (app?.pid) {
+    const network = await runPymobiledevice(['developer', 'dvt', 'network-statistics', '--udid', serial, '--interval', '500', String(app.pid)], 2000);
+    const counters = parseNetworkCounters(network.stdout);
+    uploadKb = bytesPerIntervalToKb(job.prevNetTx, counters.txBytes, session.samplingIntervalMs);
+    downloadKb = bytesPerIntervalToKb(job.prevNetRx, counters.rxBytes, session.samplingIntervalMs);
+    if (counters.rxBytes != null) job.prevNetRx = counters.rxBytes;
+    if (counters.txBytes != null) job.prevNetTx = counters.txBytes;
+  }
+
+  const point = {
+    timestamp: new Date().toISOString(),
+    offsetMs,
+    appCpuPercent: app?.cpuPercent ?? null,
+    deviceCpuPercent: system.deviceCpuPercent,
+    threads: app?.threads ?? null,
+    appMemoryMb: app?.memoryMb ?? null,
+    deviceMemoryMb: system.deviceMemoryMb,
+    dalvikMemoryMb: null,
+    nativeMemoryMb: null,
+    heapUsedMb: null,
+    heapAllocatedMb: null,
+    gcCount: null,
+    gcPauseMs: null,
+    fps,
+    renderJanks: null,
+    layoutMeasureMs: null,
+    drawTimeMs: null,
+    inputEventsMs: null,
+    animationsMs: null,
+    networkUploadKb: uploadKb,
+    networkDownloadKb: downloadKb,
+    energyScore: app?.powerScore ?? null,
+    batteryPercent: battery.percent,
+    batteryTempC: battery.tempC,
+    thermalState: null,
+    chargingState: battery.chargingState,
+    networkType: null,
+    networkSpeedMbps: null,
+    activeScreen: session.metrics.at(-1)?.activeScreen || session.application.appName || job.packageName,
+  };
+  const measured = [point.appCpuPercent, point.appMemoryMb, point.fps, point.batteryPercent, point.deviceCpuPercent, point.networkUploadKb, point.networkDownloadKb].some((value) => value != null);
+  if (!measured) {
+    rememberWarnings(job, session, warnings.length ? warnings : ['No iPhone sample was stored. Battery, sysmon, and FPS all came back empty.'], offsetMs);
+    return;
+  }
+  session.metrics.push(point);
+  if (session.metrics.length > 3600) session.metrics.splice(0, session.metrics.length - 3600);
+  if (app) {
+    const summary = storageFromIo(
+      job.samplesTaken === 0 ? null : { readBytes: job.prevReadBytes, writeBytes: job.prevWriteBytes, readOps: null, writeOps: null },
+      { readBytes: app.diskReadBytes, writeBytes: app.diskWriteBytes, readOps: null, writeOps: null },
+      session.storageSummary
+    );
+    if (summary) session.storageSummary = summary;
+    job.prevReadBytes = app.diskReadBytes;
+    job.prevWriteBytes = app.diskWriteBytes;
+  }
+  job.samplesTaken += 1;
+  session.device.capabilities = {
+    ...session.device.capabilities,
+    appCpu: point.appCpuPercent == null ? session.device.capabilities.appCpu : 'available',
+    deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
+    frameJank: 'unavailable',
+    networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
+    batteryDrainApp: 'unavailable',
+  };
+  session.screens = screensFromMetrics(session.metrics);
+  const baseline = session.metrics.find((sample) => sample.appMemoryMb != null)?.appMemoryMb ?? 0;
+  if (point.appMemoryMb != null) {
+    const freshAlerts = evaluatePointAlerts(point, baseline, requireStore().readSettings().thresholds).filter(
+      (alert) => !session.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
+    );
+    session.alerts = [...freshAlerts, ...session.alerts].slice(0, 50);
+  }
+  if (session.collector) session.collector.lastSampleDurationMs = Date.now() - started;
+  rememberWarnings(job, session, warnings, offsetMs);
+  await appendIosSyslog(job, session, serial, offsetMs);
+}
+
+async function appendIosSyslog(job: ActiveJob, session: SessionData, serial: string, offsetMs: number): Promise<void> {
+  const syslog = await execCommand(resolveHostTool('idevicesyslog'), ['-u', serial], 1500);
+  const text = String(syslog.stdout);
+  if (!text.trim()) return;
+  const lines = text
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && (job.packageName === 'unknown' || line.includes(job.packageName)))
+    .filter((line) => line.length > 0 && line.includes(job.packageName))
     .slice(-20);
   for (const line of lines) {
     const messageLine = line.slice(0, 500);
     if (job.seenLogs.has(messageLine)) continue;
     job.seenLogs.add(messageLine);
-    const levelName = /error|fatal|crash/i.test(messageLine) ? 'ERROR' : 'INFO';
+    const levelName = /error|fatal|crash|terminating/i.test(messageLine) ? 'ERROR' : 'INFO';
     pushLog(session, levelName, 'idevicesyslog', messageLine, offsetMs);
   }
+  const latest = session.metrics.at(-1);
+  for (const call of [...parseHttpExchanges(text), ...parseIosUrlLoads(text)]) {
+    const key = `${call.method} ${call.endpoint} ${call.durationMs}`;
+    if (job.seenLogs.has(key)) continue;
+    job.seenLogs.add(key);
+    const path = call.endpoint.toLowerCase();
+    session.apis.push({
+      id: `API_${session.apis.length + 1}_${offsetMs}`,
+      timestamp: new Date().toISOString(),
+      offsetMs,
+      endpoint: call.endpoint,
+      method: call.method,
+      category: /\/(login|auth|oauth|token)\b/.test(path) ? 'Auth / Login' : 'Backend API',
+      durationMs: call.durationMs,
+      dnsMs: null,
+      tlsMs: null,
+      ttfbMs: null,
+      status: call.status,
+      reqBytes: null,
+      resBytes: null,
+      screen: latest?.activeScreen ?? '',
+      traceId: '',
+      retryCount: 0,
+      failureReason: call.status != null && call.status >= 400 ? `HTTP ${call.status}` : null,
+      networkType: latest?.networkType ?? null,
+    });
+  }
+  session.apis = session.apis.slice(-400);
+  for (const crash of parseIosCrashLines(text, job.packageName)) {
+    if (job.seenLogs.has(crash.title)) continue;
+    job.seenLogs.add(crash.title);
+    session.crashes = [
+      crashFromEvent(
+        { kind: 'crash', title: crash.title, stack: crash.stack, threadName: 'main', startupMs: null, screen: latest?.activeScreen ?? null, dedupeKey: crash.title },
+        offsetMs,
+        session
+      ),
+      ...session.crashes,
+    ].slice(0, 40);
+  }
+}
+
+export async function listIosApps(serial: string): Promise<Array<{ packageName: string; versionName: string }>> {
+  const safeSerial = assertId(serial, 'serial');
+  const listed = await runPymobiledevice(['apps', 'list', '--udid', safeSerial], 12000);
+  const installer = await execCommand(resolveHostTool('ideviceinstaller'), ['-u', safeSerial, '-l'], 12000);
+  const apps = parseInstalledApps(`${listed.stdout}\n${String(installer.stdout)}`);
+  if (apps.length === 0) {
+    throw new Error(listed.missing && installer.missing
+      ? 'Neither pymobiledevice3 nor ideviceinstaller is installed, so the iPhone app list was not read.'
+      : toolFailure(listed.missing ? installer : listed, 'The iPhone app list was empty.'));
+  }
+  return apps.map((app) => ({ packageName: app.packageName, versionName: app.versionName }));
+}
+
+export async function captureIosScreenshot(serial: string, dest: string): Promise<void> {
+  const safeSerial = assertId(serial, 'serial');
+  const primary = await runPymobiledevice(['developer', 'core-device', 'screen-capture', 'screenshot', dest, '--udid', safeSerial], 20000);
+  if (primary.missing) throw new Error('pymobiledevice3 is not installed, so the iPhone screenshot was not taken.');
+  const fs = await import('node:fs');
+  if (!fs.existsSync(dest) || fs.statSync(dest).size < 32) {
+    const fallback = await runPymobiledevice(['developer', 'dvt', 'screenshot', dest, '--udid', safeSerial], 20000);
+    if (!fs.existsSync(dest) || fs.statSync(dest).size < 32) {
+      throw new Error(toolFailure(fallback.code === 0 ? primary : fallback, 'iPhone screenshot failed. Developer Mode has to be on.'));
+    }
+  }
+}
+
+export async function captureIosStackshot(serial: string, packageName: string): Promise<string> {
+  const safeSerial = assertId(serial, 'serial');
+  const leaf = packageName.split('.').pop() || packageName;
+  const attempts = [packageName, leaf].filter((value, index, all) => value && all.indexOf(value) === index);
+  let lastError = 'Stackshot did not return JSON.';
+  for (const processName of attempts) {
+    const result = await runPymobiledevice(
+      ['developer', 'dvt', 'core-profile-session', 'stackshot', '--json', '--process', processName, '--udid', safeSerial],
+      20000
+    );
+    if (result.missing) throw new Error('pymobiledevice3 is not installed, so no iPhone stackshot was captured.');
+    const text = result.stdout.trim();
+    const start = Math.min(...[text.indexOf('{'), text.indexOf('[')].filter((index) => index >= 0));
+    if (Number.isFinite(start)) {
+      const body = text.slice(start);
+      if (body.startsWith('{') || body.startsWith('[')) return body;
+    }
+    lastError = toolFailure(result, lastError);
+  }
+  throw new Error(lastError);
 }
 
 async function pauseOtherJobs(exceptId: string): Promise<void> {
@@ -818,6 +1070,7 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
+    iosProcessName: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -845,14 +1098,21 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     appName: input.appName?.trim() || device.model,
     version: input.version || 'unknown',
     pid: 0,
-    categories: input.categories ?? ['Battery'],
+    categories: input.categories?.length ? input.categories : ['CPU', 'Memory', 'Render', 'Network', 'Energy'],
     samplingMode,
     intervalMs: INTERVALS[samplingMode],
     transport: 'ios',
     serial,
-    overheadNote: IOS_COLLECTION_LIMIT,
+    overheadNote:
+      'iPhone battery comes from libimobiledevice. Process CPU, memory, display FPS, network bytes, and disk bytes come from pymobiledevice3 when Developer Mode is on. Jank counts, layout time, and Java heap are not provided by those tools.',
   });
-  pushLog(session, 'WARN', 'iOS', IOS_COLLECTION_LIMIT, 0);
+  pushLog(
+    session,
+    'INFO',
+    'iOS',
+    `Profiling ${session.application.packageName} on ${serial}. CPU and memory are read from sysmon, FPS from Core Animation, and battery from ideviceinfo.`,
+    0
+  );
   const job: ActiveJob = {
     sessionId: session.sessionId,
     kind: 'ios',
@@ -872,6 +1132,7 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
+    iosProcessName: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -948,6 +1209,7 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     samplesTaken: 0,
     warned: new Set(),
     seenLogs: new Set(),
+    iosProcessName: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -999,6 +1261,7 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
     samplesTaken: 0,
       warned: new Set(),
       seenLogs: new Set(existing.logs.map((log) => log.message)),
+      iosProcessName: null,
       timer: null,
     };
     jobs.set(sessionId, job);

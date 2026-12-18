@@ -4,31 +4,31 @@ A value is stored only when the device command or the app’s own post contained
 
 | Signal | Android over USB | Sample replay | iPhone |
 |---|---|---|---|
-| FPS and janky frames | `dumpsys gfxinfo` | Same parser | Uncollected |
+| FPS and janky frames | `dumpsys gfxinfo` | Same parser | Core Animation FPS from pymobiledevice3. Jank counts stay empty |
 | Layout, draw, input, animation time | `gfxinfo` `PROFILEDATA`, milliseconds | Same parser | Uncollected |
 | Frame-time percentiles | 50th, 90th, 95th, and 99th percentile, plus missed vsync, slow UI thread, slow bitmap uploads, and slow draw commands when those lines exist | Same parser | Uncollected |
-| App CPU % | `dumpsys cpuinfo` for the package. Android reports a single-core percentage, so the value can exceed 100 | Same parser | Uncollected |
-| Device CPU % | `TOTAL` row from `dumpsys cpuinfo` | Same parser | Uncollected |
+| App CPU % | `dumpsys cpuinfo` for the package. Android reports a single-core percentage, so the value can exceed 100 | Same parser | `sysmon` `cpuUsage` for the matched process. It can exceed 100 |
+| Device CPU % | `TOTAL` row from `dumpsys cpuinfo` | Same parser | `sysmon system` `CPUUsage` when that field is present |
 | Per-core CPU % | Delta of two `/proc/stat` reads. Empty on the first sample | Same parser | Uncollected |
-| Thread count and per-thread CPU | `/proc/<pid>/task` and `cpuinfo` thread rows | Same parser | Uncollected |
-| App memory | `dumpsys meminfo` PSS | Same parser | Uncollected |
+| Thread count and per-thread CPU | `/proc/<pid>/task` and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Per-thread CPU stays empty |
+| App memory | `dumpsys meminfo` PSS | Same parser | `physFootprint` in MB |
 | Java heap and native heap | meminfo heap lines. PSS is not copied into the heap fields | Same parser | Uncollected |
 | View and Activity counts | meminfo `Views` and `Activities` | Same parser | Uncollected |
-| Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10 | Same parser | Battery percent when libimobiledevice can read it |
+| Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10 | Same parser | libimobiledevice battery domain. Temperature is centi-celsius when the value is in that range |
 | Thermal state | `dumpsys thermalservice` when it returns a status. Otherwise estimated from battery temperature, and the log says so | Same parser | Uncollected |
 | App battery mAh | `dumpsys batterystats <package>` about every fifth sample | Not in the sample capture | Uncollected |
 | Network type and link speed | `dumpsys wifi`, or cellular type from `dumpsys telephony.registry` | Same parser | Uncollected |
-| Upload and download | UID byte counters (`xt_qtaguid`, then `uid_stat`). A rate exists after two samples | Same parser | Uncollected |
-| API call latency | Completed OkHttp, Volley, Cronet, and HttpURLConnection log lines, or `POST /api/ingest` | Not in the sample capture | Uncollected |
+| Upload and download | UID byte counters (`xt_qtaguid`, then `uid_stat`). A rate exists after two samples | Same parser | `network-statistics` byte counters for the process. A rate exists after two samples |
+| API call latency | Completed OkHttp, Volley, Cronet, and HttpURLConnection log lines, or `POST /api/ingest` | Not in the sample capture | Syslog lines that include a URL and a duration, or `POST /api/ingest` |
 | Foreground screen | Resumed activity | Recorded activity names | Uncollected |
 | Activity display time | `ActivityTaskManager: Displayed`. The first time is cold start. A later time is warm start. Hot start stays empty until a log says so | Not in the sample capture | Uncollected |
 | Logs | `logcat` warning, error, and crash buffer for the package. Tokens, passwords, and card numbers are masked | Lines from the capture | `idevicesyslog` lines for the bundle id |
-| ANR and fatal crashes | `ANR in <package>`, `Input dispatching timed out`, and `FATAL EXCEPTION` with the following stack | Not in the sample capture | Uncollected |
+| ANR and fatal crashes | `ANR in <package>`, `Input dispatching timed out`, and `FATAL EXCEPTION` with the following stack | Not in the sample capture | Syslog lines for the bundle that say the app terminated or name a fatal signal |
 | Screen on, network change, low memory | Matching logcat lines, stored as system events | Not in the sample capture | Uncollected |
-| App file I/O | `/proc/<pid>/io` read and write byte deltas | Not in the sample capture | Uncollected |
-| Screenshot | `screencap` on demand | Not part of the replay | Uncollected |
-| System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | Uncollected |
-| Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain | Same estimate | Uncollected |
+| App file I/O | `/proc/<pid>/io` read and write byte deltas | Not in the sample capture | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
+| Screenshot | `screencap` on demand | Not part of the replay | pymobiledevice3 screenshot on demand |
+| System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | pymobiledevice3 stackshot JSON on demand |
+| Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain | Same estimate | sysmon `powerScore` when the snapshot includes it |
 
 ## Not collected through adb or libimobiledevice
 
@@ -38,7 +38,7 @@ These stay empty. The UI does not fill them with sample numbers.
 - SQL statement text, GPS, camera, and biometric timings. The app can post them. The host cannot see them.
 - User journeys and distributed spans, unless they are already on the session.
 - Hot start, unless a log line distinguishes it from a warm display.
-- iPhone process CPU, memory, FPS, and frames.
+- iPhone jank counts, layout time, draw time, per-thread CPU, and Java heap. Display FPS is collected. Frame deadlines are not.
 - A per-component battery split (CPU versus radio versus display).
 - DNS, TLS, and TTFB, unless the HTTP log line included them.
 - Request and response bodies, Authorization headers, and query strings.

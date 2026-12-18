@@ -42,20 +42,32 @@ Pause, resume, and stop are on **Live Monitor**. Stopping writes the session and
 
 ## iPhone
 
-MPIDP does not wrap Instruments or MetricKit. It will not draw process CPU, memory, FPS, or frame charts for an iPhone.
+Install both toolchains. On Windows the libimobiledevice programs are `idevice_id.exe`, `ideviceinfo.exe`, `idevicesyslog.exe`, and `ideviceinstaller.exe`.
 
-With libimobiledevice installed:
+- libimobiledevice lists the phone, reads battery percent, temperature, and charging state, and samples `idevicesyslog` for the bundle id
+- [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) (`pip install pymobiledevice3`) reads the Instruments services Xcode uses: process CPU, physical footprint, thread count, disk bytes, power score, Core Animation FPS, per-process network bytes, the app list, a screenshot, and a stackshot
 
-- `idevice_id -l` lists the device
-- `ideviceinfo` supplies name and iOS version
-- Battery percent is stored on the device record when the tool can read it
-- `idevicesyslog` is sampled for about 1.5 seconds and lines that mention the bundle id are copied into the session log
+The phone needs Developer Mode. On iOS 17 and later, pymobiledevice3 also needs a mounted developer disk image and its tunnel. If a command fails, the session log keeps the tool's error and that metric stays empty.
 
-On Windows the executables are `idevice_id.exe` and `ideviceinfo.exe` and must be on `PATH`.
+What each sample stores when the command returned it:
 
-On macOS, if libimobiledevice is not installed, `xcrun devicectl list devices` is parsed so the phone can appear. That list does not include battery, CPU, or frames.
+- App CPU from `sysmon process single` `cpuUsage`
+- App memory from `physFootprint`, converted from bytes
+- Device CPU from `sysmon system` when that snapshot includes `CPUUsage`
+- Display FPS from `developer dvt fps`. This is Core Animation for the screen, not a per-view frame time. Jank counts, layout time, and draw time stay empty
+- Upload and download KB/s after two network samples for the matched process
+- Disk read and write totals from the process snapshot
+- `powerScore` in the energy field when sysmon included it
+- HTTP lines in syslog that include a URL and a duration. Query strings are removed
+- Crash lines for that bundle id
 
-Start from **Live Monitor** the same way as Android: refresh, select the phone, authorize, **Start device profile**. Type the bundle id in the package field. The live badge states that CPU, memory, and FPS are not collected.
+**Load apps** uses `pymobiledevice3 apps list` or `ideviceinstaller`. The process match uses the bundle id and the app name from that list.
+
+**Capture Screenshot** saves a PNG. **System Trace** saves a stackshot JSON. Neither file is parsed into a timeline.
+
+On macOS, if libimobiledevice is not installed, `xcrun devicectl list devices` can still show the phone. That list does not include battery or samples.
+
+Start from **Live Monitor**: refresh, select the phone, choose or type the bundle id, authorize, **Start device profile**.
 
 ## Replay sample capture
 

@@ -101,7 +101,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
       }
       setMessage(
         selected.osName === 'iOS'
-          ? 'iOS session started. Battery can be read from the device. CPU, memory, and FPS stay uncollected without Instruments.'
+          ? 'iOS session started. Battery comes from libimobiledevice. CPU, memory, FPS, and network come from pymobiledevice3 when Developer Mode is on.'
           : `Profiling ${packageName} on ${selected.model}.`
       );
       onSessionReady(body);
@@ -148,7 +148,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
             Device profiler
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Android samples come from adb: dumpsys cpuinfo, meminfo, gfxinfo framestats, battery, and /proc/stat. iOS live FPS and process CPU are not invented when Instruments is unavailable.
+            Android samples come from adb. iPhone samples come from libimobiledevice and pymobiledevice3. A metric stays empty when the tool does not return it.
           </p>
         </div>
         <button
@@ -202,7 +202,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
           <button
             type="button"
             onClick={() => void loadApps(serial)}
-            disabled={!serial || selected?.osName === 'iOS'}
+            disabled={!serial}
             className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             Load apps

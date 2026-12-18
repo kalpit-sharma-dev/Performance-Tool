@@ -143,7 +143,7 @@ test('replay profile session stores the parsed first sample', async () => {
     assert.equal(session.metrics[0].fps, 60);
     assert.equal(session.metrics[0].appCpuPercent, 18);
     assert.equal(session.metrics[0].renderJanks, 0);
-    assert.ok(session.metrics[0].appMemoryMb > 300);
+    assert.ok((session.metrics[0].appMemoryMb ?? 0) > 300);
     assert.equal(session.metrics[0].activeScreen, 'LoginActivity');
     assert.ok((session.threadSamples ?? []).some((thread) => thread.name === 'RenderThread'));
     assert.ok((session.memoryByComponent ?? []).some((slice) => slice.component === 'Graphics'));

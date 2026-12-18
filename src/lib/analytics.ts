@@ -64,8 +64,9 @@ export function computePercentiles(values: number[]): { p50: number; p90: number
 }
 
 export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
-  if (points.length < 4) {
-    const mem = points[0]?.appMemoryMb ?? 0;
+  const withMemory = points.filter((point): point is MetricPoint & { appMemoryMb: number } => point.appMemoryMb != null);
+  if (withMemory.length < 4) {
+    const mem = withMemory[0]?.appMemoryMb ?? 0;
     return {
       suspected: false,
       confidence: 'low',
@@ -81,19 +82,19 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
     };
   }
 
-  const baselineSamples = points.slice(0, Math.min(5, Math.floor(points.length / 3)));
+  const baselineSamples = withMemory.slice(0, Math.min(5, Math.floor(withMemory.length / 3)));
   const baselineMemoryMb = Number(
     (baselineSamples.reduce((acc, p) => acc + p.appMemoryMb, 0) / baselineSamples.length).toFixed(1)
   );
-  const currentMemoryMb = Number(points[points.length - 1].appMemoryMb.toFixed(1));
-  const peakMemoryMb = Number(Math.max(...points.map((p) => p.appMemoryMb)).toFixed(1));
+  const currentMemoryMb = Number(withMemory[withMemory.length - 1].appMemoryMb.toFixed(1));
+  const peakMemoryMb = Number(Math.max(...withMemory.map((p) => p.appMemoryMb)).toFixed(1));
   const netGrowthMb = Number((currentMemoryMb - baselineMemoryMb).toFixed(1));
   const growthPercent = baselineMemoryMb > 0 ? Number(((netGrowthMb / baselineMemoryMb) * 100).toFixed(1)) : 0;
 
   // Linear regression slope (MB per minute)
-  const firstOffset = points[0].offsetMs;
-  const xs = points.map((p) => (p.offsetMs - firstOffset) / 60000);
-  const ys = points.map((p) => p.appMemoryMb);
+  const firstOffset = withMemory[0].offsetMs;
+  const xs = withMemory.map((p) => (p.offsetMs - firstOffset) / 60000);
+  const ys = withMemory.map((p) => p.appMemoryMb);
   const meanX = xs.reduce((a, b) => a + b, 0) / xs.length;
   const meanY = ys.reduce((a, b) => a + b, 0) / ys.length;
 
@@ -109,7 +110,7 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   const slopeMbPerMin = spanMin >= 20 / 60 ? Number(rawSlope.toFixed(1)) : 0;
 
   // Check if later samples fail to return to baseline after GC
-  const tailSamples = points.slice(-Math.min(5, Math.floor(points.length / 3)));
+  const tailSamples = withMemory.slice(-Math.min(5, Math.floor(withMemory.length / 3)));
   const tailMin = Math.min(...tailSamples.map((p) => p.appMemoryMb));
   const failedReturn = tailMin > baselineMemoryMb * 1.12;
   const gcSamples = points.map((point) => point.gcCount).filter((value): value is number => value != null);
@@ -127,7 +128,7 @@ export function detectMemoryLeak(points: MetricPoint[]): MemoryLeakAssessment {
   const evidence: string[] = [
     `Measured baseline PSS: ${baselineMemoryMb} MB -> current: ${currentMemoryMb} MB (${growthPercent >= 0 ? '+' : ''}${growthPercent}%).`,
     spanMin >= 20 / 60
-      ? `Linear retention slope: ${slopeMbPerMin >= 0 ? '+' : ''}${slopeMbPerMin} MB/min across ${points.length} samples.`
+      ? `Linear retention slope: ${slopeMbPerMin >= 0 ? '+' : ''}${slopeMbPerMin} MB/min across ${withMemory.length} samples.`
       : `Per-minute slope is withheld. These samples span ${(spanMin * 60).toFixed(0)}s, which is too short for a MB/min rate.`,
   ];
 
@@ -192,7 +193,7 @@ export function evaluatePointAlerts(
 ): AlertEvent[] {
   const alerts: AlertEvent[] = [];
 
-  if (point.appCpuPercent >= thresholds.appCpuCrit) {
+  if (point.appCpuPercent != null && point.appCpuPercent >= thresholds.appCpuCrit) {
     alerts.push({
       id: `ALT_CPU_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -207,7 +208,7 @@ export function evaluatePointAlerts(
       suggestedAction: 'Inspect UI thread hotspots and move synchronous parsing or SDK init off the main thread.',
       acknowledged: false,
     });
-  } else if (point.appCpuPercent >= thresholds.appCpuWarn) {
+  } else if (point.appCpuPercent != null && point.appCpuPercent >= thresholds.appCpuWarn) {
     alerts.push({
       id: `ALT_CPU_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -224,8 +225,8 @@ export function evaluatePointAlerts(
     });
   }
 
-  const memGrowthPct = baselineMemoryMb > 0 ? ((point.appMemoryMb - baselineMemoryMb) / baselineMemoryMb) * 100 : 0;
-  if (point.appMemoryMb >= thresholds.appMemoryCritMb || memGrowthPct >= thresholds.memoryGrowthCritPct) {
+  const memGrowthPct = point.appMemoryMb != null && baselineMemoryMb > 0 ? ((point.appMemoryMb - baselineMemoryMb) / baselineMemoryMb) * 100 : 0;
+  if (point.appMemoryMb != null && (point.appMemoryMb >= thresholds.appMemoryCritMb || memGrowthPct >= thresholds.memoryGrowthCritPct)) {
     alerts.push({
       id: `ALT_MEM_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -240,7 +241,7 @@ export function evaluatePointAlerts(
       suggestedAction: 'Capture heap snapshot and check for retained Activity/ViewModel references.',
       acknowledged: false,
     });
-  } else if (point.appMemoryMb >= thresholds.appMemoryWarnMb || memGrowthPct >= thresholds.memoryGrowthWarnPct) {
+  } else if (point.appMemoryMb != null && (point.appMemoryMb >= thresholds.appMemoryWarnMb || memGrowthPct >= thresholds.memoryGrowthWarnPct)) {
     alerts.push({
       id: `ALT_MEM_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -257,7 +258,7 @@ export function evaluatePointAlerts(
     });
   }
 
-  if (point.fps <= thresholds.fpsCrit) {
+  if (point.fps != null && point.fps <= thresholds.fpsCrit) {
     alerts.push({
       id: `ALT_FPS_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -265,14 +266,14 @@ export function evaluatePointAlerts(
       severity: 'critical',
       category: 'Render',
       title: 'Severe UI frame drop / jank',
-      metricValue: `${point.fps.toFixed(0)} FPS (${point.renderJanks} janks)`,
+      metricValue: `${point.fps.toFixed(0)} FPS${point.renderJanks == null ? '' : ` (${point.renderJanks} janks)`}`,
       thresholdValue: `<${thresholds.fpsCrit} FPS`,
       relatedScreen: point.activeScreen,
       relatedTraceId: null,
       suggestedAction: 'Check layout measure/draw time and synchronous animations on UI thread.',
       acknowledged: false,
     });
-  } else if (point.fps <= thresholds.fpsWarn) {
+  } else if (point.fps != null && point.fps <= thresholds.fpsWarn) {
     alerts.push({
       id: `ALT_FPS_${point.offsetMs}`,
       timestamp: point.timestamp,
@@ -317,18 +318,21 @@ export function correlateIncidentTimeline(
 ): CorrelatedIncident | null {
   if (points.length === 0) return null;
 
-  const baselineMem = points[0].appMemoryMb;
+  const baselineMem = points.find((point) => point.appMemoryMb != null)?.appMemoryMb ?? 0;
   const worthReporting = points.some(
-    (point) => point.appCpuPercent >= 70 || point.fps < 40 || point.renderJanks > 8 || point.appMemoryMb - baselineMem >= 80
+    (point) =>
+      (point.appCpuPercent != null && point.appCpuPercent >= 70) ||
+      (point.fps != null && point.fps < 40) ||
+      (point.renderJanks != null && point.renderJanks > 8) ||
+      (point.appMemoryMb != null && point.appMemoryMb - baselineMem >= 80)
   );
   if (!worthReporting) return null;
 
-  // Find peak CPU or lowest FPS window
+  const cpuOf = (point: MetricPoint) => point.appCpuPercent ?? -1;
   let peakPoint = points[0];
   for (const p of points) {
-    if (p.appCpuPercent > peakPoint.appCpuPercent || (p.fps < 15 && p.renderJanks > peakPoint.renderJanks)) {
-      peakPoint = p;
-    }
+    const jankier = p.fps != null && p.fps < 15 && (p.renderJanks ?? -1) > (peakPoint.renderJanks ?? -1);
+    if (cpuOf(p) > cpuOf(peakPoint) || jankier) peakPoint = p;
   }
 
   const slowApi = [...apis].sort((a, b) => b.durationMs - a.durationMs)[0];
@@ -348,7 +352,7 @@ export function correlateIncidentTimeline(
   steps.push({
     offsetMs: peakPoint.offsetMs,
     timeLabel: formatOffsetTime(peakPoint.offsetMs),
-    event: `App CPU spiked to ${peakPoint.appCpuPercent.toFixed(1)}% · Memory at ${peakPoint.appMemoryMb.toFixed(0)} MB (+${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB) on ${peakPoint.activeScreen}`,
+    event: `App CPU ${peakPoint.appCpuPercent == null ? 'uncollected' : `${peakPoint.appCpuPercent.toFixed(1)}%`} · Memory ${peakPoint.appMemoryMb == null ? 'uncollected' : `${peakPoint.appMemoryMb.toFixed(0)} MB (+${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB)`} on ${peakPoint.activeScreen}`,
     category: 'cpu',
   });
 
@@ -361,12 +365,12 @@ export function correlateIncidentTimeline(
     });
   }
 
-  const worstRender = [...points].sort((a, b) => b.renderJanks - a.renderJanks)[0];
-  if (worstRender && worstRender.renderJanks > 10) {
+  const worstRender = [...points].sort((a, b) => (b.renderJanks ?? -1) - (a.renderJanks ?? -1))[0];
+  if (worstRender && worstRender.renderJanks != null && worstRender.renderJanks > 10) {
     steps.push({
       offsetMs: worstRender.offsetMs,
       timeLabel: formatOffsetTime(worstRender.offsetMs),
-      event: `UI rendering stalled: ${worstRender.fps.toFixed(0)} FPS, ${worstRender.renderJanks} janks (Animations ${worstRender.animationsMs == null ? 'UNAVAIL' : `${worstRender.animationsMs.toFixed(0)} ms`})`,
+      event: `UI rendering stalled: ${worstRender.fps == null ? 'FPS uncollected' : `${worstRender.fps.toFixed(0)} FPS`}, ${worstRender.renderJanks} janks (Animations ${worstRender.animationsMs == null ? 'UNAVAIL' : `${worstRender.animationsMs.toFixed(0)} ms`})`,
       category: 'render',
     });
   }
@@ -374,23 +378,23 @@ export function correlateIncidentTimeline(
   steps.sort((a, b) => a.offsetMs - b.offsetMs);
 
   const measuredFacts = [
-    `Measured peak App CPU of ${peakPoint.appCpuPercent.toFixed(1)}% with ${peakPoint.threads == null ? 'thread count unavailable' : `${peakPoint.threads} active threads`}.`,
-    `Measured memory delta of +${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB from session start.`,
+    `Measured peak App CPU of ${peakPoint.appCpuPercent == null ? 'uncollected' : `${peakPoint.appCpuPercent.toFixed(1)}%`} with ${peakPoint.threads == null ? 'thread count unavailable' : `${peakPoint.threads} active threads`}.`,
+    `Measured memory delta of ${peakPoint.appMemoryMb == null ? 'uncollected' : `+${Math.max(0, peakPoint.appMemoryMb - baselineMem).toFixed(0)} MB`} from session start.`,
     slowApi
       ? `Measured ${slowApi.endpoint} latency at ${slowApi.durationMs} ms on ${slowApi.networkType}.`
       : 'No API timeouts recorded in this window.',
-    worstRender
-      ? `Measured ${worstRender.renderJanks} dropped frames (${worstRender.fps.toFixed(0)} FPS) during ${worstRender.activeScreen}.`
-      : 'Frame cadence stayed nominal.',
+    worstRender?.renderJanks != null
+      ? `Measured ${worstRender.renderJanks} dropped frames (${worstRender.fps == null ? 'FPS uncollected' : `${worstRender.fps.toFixed(0)} FPS`}) during ${worstRender.activeScreen}.`
+      : 'Frame jank counts were not collected.',
   ];
 
-  const cpuHot = peakPoint.appCpuPercent >= 70;
-  const janky = worstRender != null && (worstRender.renderJanks > 8 || worstRender.fps < 40);
-  const memGrowthMb = Math.max(0, peakPoint.appMemoryMb - baselineMem);
+  const cpuHot = peakPoint.appCpuPercent != null && peakPoint.appCpuPercent >= 70;
+  const janky = worstRender != null && ((worstRender.renderJanks != null && worstRender.renderJanks > 8) || (worstRender.fps != null && worstRender.fps < 40));
+  const memGrowthMb = peakPoint.appMemoryMb == null ? 0 : Math.max(0, peakPoint.appMemoryMb - baselineMem);
   const summaryParts = [
-    cpuHot ? `CPU reached ${peakPoint.appCpuPercent.toFixed(1)}%` : null,
+    cpuHot ? `CPU reached ${peakPoint.appCpuPercent?.toFixed(1)}%` : null,
     memGrowthMb >= 80 ? `memory grew ${memGrowthMb.toFixed(0)} MB` : null,
-    janky ? `${worstRender.renderJanks} janks at ${worstRender.fps.toFixed(0)} FPS` : null,
+    janky ? `${worstRender.renderJanks ?? 'N/A'} janks at ${worstRender.fps == null ? 'N/A' : worstRender.fps.toFixed(0)} FPS` : null,
     slowApi ? `${slowApi.method} ${slowApi.endpoint} took ${slowApi.durationMs} ms` : null,
   ].filter((part): part is string => part != null);
 
@@ -401,8 +405,8 @@ export function correlateIncidentTimeline(
       : `The samples crossed a threshold on ${peakPoint.activeScreen}. No method stack was captured, so the cause is not identified.`;
 
   const recommendations = [
-    cpuHot ? `Inspect the main thread while ${peakPoint.activeScreen} is in front. CPU reached ${peakPoint.appCpuPercent.toFixed(1)}%.` : null,
-    janky ? `Open the frame stats for ${worstRender.activeScreen}: ${worstRender.renderJanks} janks at ${worstRender.fps.toFixed(0)} FPS.` : null,
+    cpuHot ? `Inspect the main thread while ${peakPoint.activeScreen} is in front. CPU reached ${peakPoint.appCpuPercent?.toFixed(1)}%.` : null,
+    janky ? `Open the frame stats for ${worstRender.activeScreen}: ${worstRender.renderJanks ?? 'N/A'} janks at ${worstRender.fps == null ? 'N/A' : worstRender.fps.toFixed(0)} FPS.` : null,
     memGrowthMb >= 80 ? `Memory is ${memGrowthMb.toFixed(0)} MB above the first sample. This session does not include a heap dump.` : null,
     slowApi ? `Review ${slowApi.method} ${slowApi.endpoint} (${slowApi.durationMs} ms).` : null,
   ].filter((part): part is string => part != null);
@@ -410,7 +414,7 @@ export function correlateIncidentTimeline(
   return {
     id: `INC_${peakPoint.offsetMs}`,
     title: `Correlated Bottleneck on ${peakPoint.activeScreen}`,
-    severity: peakPoint.appCpuPercent > 85 || (worstRender?.fps ?? 60) < 25 ? 'critical' : 'warning',
+    severity: (peakPoint.appCpuPercent != null && peakPoint.appCpuPercent > 85) || (worstRender?.fps != null && worstRender.fps < 25) ? 'critical' : 'warning',
     summary: summaryParts.length > 0 ? `${summaryParts.join('; ')} on ${peakPoint.activeScreen}.` : `Samples on ${peakPoint.activeScreen} crossed a threshold.`,
     measuredFacts,
     suspectedCause,
@@ -420,26 +424,32 @@ export function correlateIncidentTimeline(
 }
 
 export function compareSessions(baseline: SessionData, current: SessionData): SessionComparisonResult {
-  const avg = (arr: number[]) => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : 0);
+  const mean = (values: Array<number | null>): number | null => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? Number((present.reduce((sum, value) => sum + value, 0) / present.length).toFixed(1)) : null;
+  };
+  const total = (values: Array<number | null>): number | null => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? present.reduce((sum, value) => sum + value, 0) : null;
+  };
 
-  const baseCpu = avg(baseline.metrics.map((m) => m.appCpuPercent));
-  const currCpu = avg(current.metrics.map((m) => m.appCpuPercent));
+  const baseCpu = mean(baseline.metrics.map((m) => m.appCpuPercent));
+  const currCpu = mean(current.metrics.map((m) => m.appCpuPercent));
 
-  const baseMem = avg(baseline.metrics.map((m) => m.appMemoryMb));
-  const currMem = avg(current.metrics.map((m) => m.appMemoryMb));
+  const baseMem = mean(baseline.metrics.map((m) => m.appMemoryMb));
+  const currMem = mean(current.metrics.map((m) => m.appMemoryMb));
 
-  const baseFps = avg(baseline.metrics.map((m) => m.fps));
-  const currFps = avg(current.metrics.map((m) => m.fps));
+  const baseFps = mean(baseline.metrics.map((m) => m.fps));
+  const currFps = mean(current.metrics.map((m) => m.fps));
 
-  const baseJank = baseline.metrics.reduce((acc, m) => acc + m.renderJanks, 0);
-  const currJank = current.metrics.reduce((acc, m) => acc + m.renderJanks, 0);
+  const baseJank = total(baseline.metrics.map((m) => m.renderJanks));
+  const currJank = total(current.metrics.map((m) => m.renderJanks));
 
   const baseApiP95 = computePercentiles(baseline.apis.map((a) => a.durationMs)).p95;
   const currApiP95 = computePercentiles(current.apis.map((a) => a.durationMs)).p95;
 
-  const measured = (values: Array<number | null>) => values.filter((value): value is number => value != null);
-  const baseEnergy = avg(measured(baseline.metrics.map((m) => m.energyScore)));
-  const currEnergy = avg(measured(current.metrics.map((m) => m.energyScore)));
+  const baseEnergy = mean(baseline.metrics.map((m) => m.energyScore));
+  const currEnergy = mean(current.metrics.map((m) => m.energyScore));
 
   const buildRow = (
     label: string,
@@ -464,15 +474,15 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
     baselineLabel: `${baseline.application.appName} v${baseline.application.version} (${baseline.device.model})`,
     currentLabel: `${current.application.appName} v${current.application.version} (${current.device.model})`,
     metrics: [
-      buildRow('Avg App CPU', '%', baseCpu, currCpu, false),
-      buildRow('Avg App Memory (PSS)', 'MB', baseMem, currMem, false),
+      ...(baseCpu != null && currCpu != null ? [buildRow('Avg App CPU', '%', baseCpu, currCpu, false)] : []),
+      ...(baseMem != null && currMem != null ? [buildRow('Avg App Memory (PSS)', 'MB', baseMem, currMem, false)] : []),
       ...(baseline.application.coldStartMs != null && current.application.coldStartMs != null
         ? [buildRow('Cold App Launch', 'ms', baseline.application.coldStartMs, current.application.coldStartMs, false)]
         : []),
-      buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true),
-      buildRow('Total Render Janks', 'frames', baseJank, currJank, false),
+      ...(baseFps != null && currFps != null ? [buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true)] : []),
+      ...(baseJank != null && currJank != null ? [buildRow('Total Render Janks', 'frames', baseJank, currJank, false)] : []),
       buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false),
-      buildRow('Energy Impact Score', 'pts', baseEnergy, currEnergy, false),
+      ...(baseEnergy != null && currEnergy != null ? [buildRow('Energy Impact Score', 'pts', baseEnergy, currEnergy, false)] : []),
       buildRow('Recorded Crashes / ANRs', 'count', baseline.crashes.length, current.crashes.length, false),
     ],
   };
@@ -538,9 +548,9 @@ export interface PerformanceScoreResult {
   score: number | null;
   grade: 'Good' | 'Fair' | 'Poor' | 'N/A';
   breakdown: {
-    cpuScore: number;
-    memoryScore: number;
-    renderScore: number;
+    cpuScore: number | null;
+    memoryScore: number | null;
+    renderScore: number | null;
     networkScore: number | null;
     stabilityScore: number;
   };
@@ -563,33 +573,37 @@ export function computeAppPerformanceScore(
     return {
       score: null,
       grade: 'N/A',
-      breakdown: { cpuScore: 0, memoryScore: 0, renderScore: 0, networkScore: null, stabilityScore: 0 },
+      breakdown: { cpuScore: null, memoryScore: null, renderScore: null, networkScore: null, stabilityScore: 0 },
     };
   }
-  const avgCpu = pts.reduce((s, p) => s + p.appCpuPercent, 0) / pts.length;
-  const peakMem = Math.max(...pts.map((p) => p.appMemoryMb));
-  const avgFps = pts.reduce((s, p) => s + p.fps, 0) / pts.length;
+  const present = (values: Array<number | null>) => values.filter((value): value is number => value != null && Number.isFinite(value));
+  const cpuSamples = present(pts.map((p) => p.appCpuPercent));
+  const memSamples = present(pts.map((p) => p.appMemoryMb));
+  const fpsSamples = present(pts.map((p) => p.fps));
+  const avgCpu = cpuSamples.length ? cpuSamples.reduce((sum, value) => sum + value, 0) / cpuSamples.length : null;
+  const peakMem = memSamples.length ? Math.max(...memSamples) : null;
+  const avgFps = fpsSamples.length ? fpsSamples.reduce((sum, value) => sum + value, 0) / fpsSamples.length : null;
   const hasApiSamples = session.apis.length > 0;
   const apiP95 = hasApiSamples ? computePercentiles(session.apis.map((a) => a.durationMs)).p95 : 0;
 
-  const cpuScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avgCpu - 20) * 1.1)));
-  const memoryScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, peakMem - 350) * 0.14)));
-  const renderScore = Math.max(0, Math.min(100, Math.round((avgFps / 60) * 100)));
+  const cpuScore = avgCpu == null ? null : Math.max(0, Math.min(100, Math.round(100 - Math.max(0, avgCpu - 20) * 1.1)));
+  const memoryScore = peakMem == null ? null : Math.max(0, Math.min(100, Math.round(100 - Math.max(0, peakMem - 350) * 0.14)));
+  const renderScore = avgFps == null ? null : Math.max(0, Math.min(100, Math.round((avgFps / 60) * 100)));
   const networkScore = hasApiSamples
     ? Math.max(0, Math.min(100, Math.round(100 - Math.max(0, apiP95 - 500) * 0.018)))
     : null;
   const stabilityScore = Math.max(0, 100 - session.crashes.length * 35);
+  const cpuWeight = cpuScore == null ? 0 : weights.cpuWeight;
+  const memoryWeight = memoryScore == null ? 0 : weights.memoryWeight;
+  const renderWeight = renderScore == null ? 0 : weights.renderWeight;
   const networkWeight = networkScore == null ? 0 : weights.networkWeight;
 
-  const totalW = Math.max(
-    1,
-    weights.cpuWeight + weights.memoryWeight + weights.renderWeight + networkWeight + weights.stabilityWeight
-  );
+  const totalW = Math.max(1, cpuWeight + memoryWeight + renderWeight + networkWeight + weights.stabilityWeight);
 
   const weighted =
-    (cpuScore * weights.cpuWeight +
-      memoryScore * weights.memoryWeight +
-      renderScore * weights.renderWeight +
+    ((cpuScore ?? 0) * cpuWeight +
+      (memoryScore ?? 0) * memoryWeight +
+      (renderScore ?? 0) * renderWeight +
       (networkScore ?? 0) * networkWeight +
       stabilityScore * weights.stabilityWeight) /
     totalW;

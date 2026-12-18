@@ -134,11 +134,12 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildSvgPolyline(values: number[], width: number, height: number, maxVal: number, color: string): string {
-  if (values.length === 0) return '';
+function buildSvgPolyline(values: Array<number | null>, width: number, height: number, maxVal: number, color: string): string {
+  const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+  if (present.length < 2) return '';
   const safeMax = Math.max(1, maxVal);
-  const pts = values.map((v, idx) => {
-    const x = values.length === 1 ? width / 2 : (idx / (values.length - 1)) * width;
+  const pts = present.map((v, idx) => {
+    const x = present.length === 1 ? width / 2 : (idx / (present.length - 1)) * width;
     const y = height - Math.min(1, Math.max(0, v / safeMax)) * (height - 12) - 6;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
@@ -153,13 +154,17 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   const perfScore = computeAppPerformanceScore(session);
   const comparison = compareWith ? compareSessions(compareWith, session) : null;
 
-  const avgCpu = session.metrics.length
-    ? (session.metrics.reduce((s, m) => s + m.appCpuPercent, 0) / session.metrics.length).toFixed(1)
-    : '0.0';
-  const peakMem = session.metrics.length ? Math.max(...session.metrics.map((m) => m.appMemoryMb)).toFixed(1) : '0.0';
-  const avgFps = session.metrics.length
-    ? (session.metrics.reduce((s, m) => s + m.fps, 0) / session.metrics.length).toFixed(1)
-    : '0.0';
+  const meanText = (values: Array<number | null>) => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? (present.reduce((sum, value) => sum + value, 0) / present.length).toFixed(1) : 'N/A';
+  };
+  const peakText = (values: Array<number | null>) => {
+    const present = values.filter((value): value is number => value != null && Number.isFinite(value));
+    return present.length ? Math.max(...present).toFixed(1) : 'N/A';
+  };
+  const avgCpu = meanText(session.metrics.map((m) => m.appCpuPercent));
+  const peakMem = peakText(session.metrics.map((m) => m.appMemoryMb));
+  const avgFps = meanText(session.metrics.map((m) => m.fps));
 
   const cpuSvg = buildSvgPolyline(session.metrics.map((m) => m.appCpuPercent), 760, 160, 300, '#2563EB');
   const memSvg = buildSvgPolyline(session.metrics.map((m) => m.appMemoryMb), 760, 160, 900, '#B45309');
@@ -215,9 +220,9 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
 
   <div class="grid">
     <div class="kpi"><div class="kpi-label">App Performance Score</div><div class="kpi-val">${perfScore.score == null ? 'N/A' : `${perfScore.score}/100`} (${perfScore.grade})</div></div>
-    <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu}%</div></div>
-    <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem} MB</div></div>
-    <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps} FPS</div></div>
+    <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu === 'N/A' ? 'N/A' : `${avgCpu}%`}</div></div>
+    <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps === 'N/A' ? 'N/A' : `${avgFps} FPS`}</div></div>
     <div class="kpi"><div class="kpi-label">API P95 Latency</div><div class="kpi-val">${apiStats.p95} ms</div></div>
   </div>
 
@@ -241,7 +246,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
           .filter((_, idx) => idx % 5 === 0 || idx === session.metrics.length - 1)
           .map((m, _i, arr) => {
             const pct = session.metrics.length > 1 ? Math.round((m.offsetMs / Math.max(1, session.metrics[session.metrics.length - 1].offsetMs)) * 100) : 0;
-            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent.toFixed(1)}%</td><td class="mono">${m.appMemoryMb.toFixed(1)} MB</td><td class="mono">${m.fps.toFixed(1)}</td><td class="mono">${m.energyScore == null ? 'N/A' : m.energyScore.toFixed(0)}</td></tr>`;
+            return `<tr data-pct="${pct}"><td class="mono">${formatOffsetTime(m.offsetMs)}</td><td>${escapeHtml(m.activeScreen)}</td><td class="mono">${m.appCpuPercent == null ? 'N/A' : `${m.appCpuPercent.toFixed(1)}%`}</td><td class="mono">${m.appMemoryMb == null ? 'N/A' : `${m.appMemoryMb.toFixed(1)} MB`}</td><td class="mono">${m.fps == null ? 'N/A' : m.fps.toFixed(1)}</td><td class="mono">${m.energyScore == null ? 'N/A' : m.energyScore.toFixed(0)}</td></tr>`;
           })
           .join('')}
       </tbody>

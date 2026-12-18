@@ -56,13 +56,13 @@ interface SeriesMeta {
 const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'marks', label: 'Marks', unit: '', group: 'Marks', color: '#7C3AED', maxScale: 1, info: 'Journey checkpoints and developer bookmarks' },
   { key: 'appCpuPercent', label: 'App CPU', unit: '%', group: 'CPU', color: '#2563EB', maxScale: 350, info: 'Monitored application process CPU % across cores' },
-  { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 700, info: 'Total system CPU utilization (restricted on iOS)' },
+  { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 700, info: 'Total system CPU. On iPhone this is the sysmon system CPU when that field is present.' },
   { key: 'threads', label: 'Threads', unit: '', group: 'CPU', color: '#3B82F6', maxScale: 300, info: 'Active thread count inside app process' },
   { key: 'appMemoryMb', label: 'App Memory MB', unit: 'MB', group: 'Memory', color: '#B45309', maxScale: 1200, info: 'App Proportional Set Size (PSS) in MB' },
   { key: 'deviceMemoryMb', label: 'Device Memory MB', unit: 'MB', group: 'Memory', color: '#D97706', maxScale: 7000, info: 'Total device RAM used in MB' },
   { key: 'dalvikMemoryMb', label: 'App Memory Dalvik MB', unit: 'MB', group: 'Memory', color: '#92400E', maxScale: 800, info: 'Managed JVM/ART Dalvik heap (Android only)' },
   { key: 'nativeMemoryMb', label: 'App Memory Native MB', unit: 'MB', group: 'Memory', color: '#78350F', maxScale: 800, info: 'Native C/C++ & graphics allocation heap' },
-  { key: 'fps', label: 'FPS', unit: 'FPS', group: 'Render', color: '#7C3AED', maxScale: 65, info: 'UI frames rendered per second (target 60 FPS)' },
+  { key: 'fps', label: 'FPS', unit: 'FPS', group: 'Render', color: '#7C3AED', maxScale: 65, info: 'Android frame rate from gfxinfo. On iPhone this is Core Animation display FPS.' },
   { key: 'renderJanks', label: 'Render Janks', unit: 'Janks', group: 'Render', color: '#9333EA', maxScale: 140, info: 'Missed VSync frames causing visible stutter' },
   { key: 'layoutMeasureMs', label: 'Layout Measure Time ms', unit: 'ms', group: 'Render', color: '#A855F7', maxScale: 200, info: 'View hierarchy measure & layout pass duration' },
   { key: 'drawTimeMs', label: 'Draw Time ms', unit: 'ms', group: 'Render', color: '#6D28D9', maxScale: 200, info: 'Canvas display-list recording duration' },
@@ -335,7 +335,7 @@ export function LiveProfilerView({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileCode className="h-3.5 w-3.5 text-violet-600" />
-            System Trace (Perfetto)
+            System Trace
           </button>
         </div>
 
@@ -513,9 +513,7 @@ export function LiveProfilerView({
                 {isStreaming && (
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    {session.collectionSource === 'ios'
-                      ? 'Battery watch (CPU, memory, and FPS are not collected on iPhone)'
-                      : `Streaming (${session.samplingIntervalMs}ms)`}
+                    {`Streaming (${session.samplingIntervalMs}ms)`}
                   </span>
                 )}
                 <span>Samples: {visiblePoints.length}</span>

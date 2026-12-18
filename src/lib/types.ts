@@ -65,12 +65,12 @@ export interface ApplicationInfo {
 export interface MetricPoint {
   timestamp: string;
   offsetMs: number;
-  appCpuPercent: number;
+  appCpuPercent: number | null;
   deviceCpuPercent: number | null;
   threads: number | null;
   /** Per-core utilization, 0–100, measured from /proc/stat deltas. Absent when not collected. */
   perCoreCpuPercent?: number[] | null;
-  appMemoryMb: number;
+  appMemoryMb: number | null;
   deviceMemoryMb: number | null;
   dalvikMemoryMb: number | null;
   nativeMemoryMb: number | null;
@@ -78,8 +78,8 @@ export interface MetricPoint {
   heapAllocatedMb: number | null;
   gcCount: number | null;
   gcPauseMs: number | null;
-  fps: number;
-  renderJanks: number;
+  fps: number | null;
+  renderJanks: number | null;
   layoutMeasureMs: number | null;
   drawTimeMs: number | null;
   inputEventsMs: number | null;
@@ -158,11 +158,11 @@ export interface ScreenPerfRecord {
   screenName: string;
   avgLoadMs: number | null;
   p95LoadMs: number | null;
-  avgFps: number;
-  jankCount: number;
+  avgFps: number | null;
+  jankCount: number | null;
   navCount: number;
-  layoutAvgMs: number;
-  drawAvgMs: number;
+  layoutAvgMs: number | null;
+  drawAvgMs: number | null;
 }
 
 export interface LogEntry {
@@ -524,7 +524,7 @@ export interface CollectorState {
 
 export interface SessionAttachment {
   id: string;
-  kind: 'screenshot' | 'perfetto';
+  kind: 'screenshot' | 'perfetto' | 'stackshot';
   file: string;
   bytes: number;
   capturedAt: string;

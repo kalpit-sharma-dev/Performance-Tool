@@ -20,6 +20,9 @@ import {
   attachProfileStore,
   captureAndroidScreenshot,
   captureAndroidTrace,
+  captureIosScreenshot,
+  captureIosStackshot,
+  listIosApps,
   isProfiling,
   listAndroidPackages,
   pauseProfile,
@@ -328,7 +331,9 @@ async function startServer(): Promise<void> {
 
   app.get('/api/devices/:serial/apps', async (req, res) => {
     try {
-      const apps = await listAndroidPackages(req.params.serial);
+      const scanned = await scanHostDevices();
+      const device = scanned.devices.find((item) => item.deviceId === req.params.serial);
+      const apps = device?.osName === 'iOS' ? await listIosApps(req.params.serial) : await listAndroidPackages(req.params.serial);
       res.json({ apps });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to list apps' });
@@ -395,8 +400,8 @@ async function startServer(): Promise<void> {
 
   app.post('/api/profile/screenshot', async (req, res) => {
     const session = readSessionFile(String(req.body?.sessionId ?? ''));
-    if (!session?.collector || session.collector.transport !== 'adb' || !session.collector.serial) {
-      res.status(400).json({ error: 'Screenshots are taken from a connected Android session.' });
+    if (!session?.collector?.serial || (session.collector.transport !== 'adb' && session.collector.transport !== 'ios')) {
+      res.status(400).json({ error: 'Screenshots are taken from a connected Android or iPhone session.' });
       return;
     }
     if (readSettingsFromDisk().disableScreenshots) {
@@ -404,11 +409,16 @@ async function startServer(): Promise<void> {
       return;
     }
     try {
-      const png = await captureAndroidScreenshot(session.collector.serial);
       const dir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'), 'attachments');
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `screenshot_${Date.now()}.png`);
-      fs.writeFileSync(file, png);
+      const png = session.collector.transport === 'ios'
+        ? await (async () => {
+            await captureIosScreenshot(session.collector!.serial!, file);
+            return fs.readFileSync(file);
+          })()
+        : await captureAndroidScreenshot(session.collector.serial);
+      if (session.collector.transport !== 'ios') fs.writeFileSync(file, png);
       const attachment = await withCollectorLock(session.sessionId, async () => {
         const current = readSessionFile(session.sessionId) ?? session;
         return rememberAttachment(current, 'screenshot', file, png.length);
@@ -421,13 +431,24 @@ async function startServer(): Promise<void> {
 
   app.post('/api/profile/trace', async (req, res) => {
     const session = readSessionFile(String(req.body?.sessionId ?? ''));
-    if (!session?.collector || session.collector.transport !== 'adb' || !session.collector.serial) {
-      res.status(400).json({ error: 'Perfetto traces are captured from a connected Android session.' });
+    if (!session?.collector?.serial || (session.collector.transport !== 'adb' && session.collector.transport !== 'ios')) {
+      res.status(400).json({ error: 'System traces are captured from a connected Android or iPhone session.' });
       return;
     }
     try {
       const dir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'), 'attachments');
       fs.mkdirSync(dir, { recursive: true });
+      if (session.collector.transport === 'ios') {
+        const body = await captureIosStackshot(session.collector.serial, session.application.packageName);
+        const dest = path.join(dir, `stackshot_${Date.now()}.json`);
+        fs.writeFileSync(dest, body);
+        const attachment = await withCollectorLock(session.sessionId, async () => {
+          const current = readSessionFile(session.sessionId) ?? session;
+          return rememberAttachment(current, 'stackshot', dest, Buffer.byteLength(body));
+        });
+        res.json({ ok: true, bytes: Buffer.byteLength(body), file: path.basename(dest), attachment });
+        return;
+      }
       const dest = path.join(dir, `trace_${Date.now()}.pftrace`);
       const pulled = await captureAndroidTrace(session.collector.serial, dest);
       const attachment = await withCollectorLock(session.sessionId, async () => {
@@ -616,10 +637,10 @@ async function startServer(): Promise<void> {
         const point: MetricPoint = {
           timestamp: new Date().toISOString(),
           offsetMs: metric.offsetMs ?? nextOffset,
-          appCpuPercent: Number(metric.appCpuPercent ?? last?.appCpuPercent),
+          appCpuPercent: carry(metric.appCpuPercent, last?.appCpuPercent),
           deviceCpuPercent: metric.deviceCpuPercent !== undefined ? metric.deviceCpuPercent : last?.deviceCpuPercent ?? null,
           threads: metric.threads !== undefined ? Number(metric.threads) : last?.threads ?? null,
-          appMemoryMb: Number(metric.appMemoryMb ?? last?.appMemoryMb),
+          appMemoryMb: carry(metric.appMemoryMb, last?.appMemoryMb),
           deviceMemoryMb: metric.deviceMemoryMb !== undefined ? metric.deviceMemoryMb : last?.deviceMemoryMb ?? null,
           dalvikMemoryMb: metric.dalvikMemoryMb !== undefined ? metric.dalvikMemoryMb : last?.dalvikMemoryMb ?? null,
           nativeMemoryMb: metric.nativeMemoryMb !== undefined ? metric.nativeMemoryMb : last?.nativeMemoryMb ?? null,
@@ -627,12 +648,12 @@ async function startServer(): Promise<void> {
           heapAllocatedMb: carry(metric.heapAllocatedMb, last?.heapAllocatedMb),
           gcCount: carry(metric.gcCount, last?.gcCount),
           gcPauseMs: carry(metric.gcPauseMs, last?.gcPauseMs),
-          fps: Number(metric.fps ?? last?.fps),
-          renderJanks: Number(metric.renderJanks ?? last?.renderJanks ?? 0),
-          layoutMeasureMs: Number(metric.layoutMeasureMs ?? last?.layoutMeasureMs ?? 0),
-          drawTimeMs: Number(metric.drawTimeMs ?? last?.drawTimeMs ?? 0),
-          inputEventsMs: Number(metric.inputEventsMs ?? last?.inputEventsMs ?? 0),
-          animationsMs: Number(metric.animationsMs ?? last?.animationsMs ?? 0),
+          fps: carry(metric.fps, last?.fps),
+          renderJanks: carry(metric.renderJanks, last?.renderJanks),
+          layoutMeasureMs: carry(metric.layoutMeasureMs, last?.layoutMeasureMs),
+          drawTimeMs: carry(metric.drawTimeMs, last?.drawTimeMs),
+          inputEventsMs: carry(metric.inputEventsMs, last?.inputEventsMs),
+          animationsMs: carry(metric.animationsMs, last?.animationsMs),
           networkUploadKb: metric.networkUploadKb !== undefined ? Number(metric.networkUploadKb) : last?.networkUploadKb ?? null,
           networkDownloadKb: metric.networkDownloadKb !== undefined ? Number(metric.networkDownloadKb) : last?.networkDownloadKb ?? null,
           energyScore: carry(metric.energyScore, last?.energyScore),
@@ -646,7 +667,7 @@ async function startServer(): Promise<void> {
         };
         target.metrics.push(point);
         target.collectionSource = target.collectionSource === 'recorded-example' ? 'sdk-ingest' : target.collectionSource ?? 'sdk-ingest';
-        const baseline = target.metrics[0]?.appMemoryMb ?? point.appMemoryMb;
+        const baseline = target.metrics[0]?.appMemoryMb ?? point.appMemoryMb ?? 0;
         const freshAlerts = evaluatePointAlerts(point, baseline, settings.thresholds).filter(
           (alert) => !target.alerts.some((existing) => existing.category === alert.category && Math.abs(existing.offsetMs - alert.offsetMs) < 5000)
         );

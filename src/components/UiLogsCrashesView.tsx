@@ -92,20 +92,22 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
             <tbody className="divide-y divide-slate-100">
               {session.screens.map((scr) => {
                 const status =
-                  (scr.p95LoadMs != null && scr.p95LoadMs > 3000) || scr.avgFps < 30
-                    ? 'Critical'
-                    : (scr.p95LoadMs != null && scr.p95LoadMs > 1500) || scr.avgFps < 50
-                      ? 'Warning'
-                      : 'Good';
+                  scr.avgFps == null
+                    ? 'N/A'
+                    : (scr.p95LoadMs != null && scr.p95LoadMs > 3000) || scr.avgFps < 30
+                      ? 'Critical'
+                      : (scr.p95LoadMs != null && scr.p95LoadMs > 1500) || scr.avgFps < 50
+                        ? 'Warning'
+                        : 'Good';
                 return (
                   <tr key={scr.screenName} className="hover:bg-slate-50">
                     <td className="py-2.5 pr-4 font-medium text-slate-900">{scr.screenName}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgLoadMs == null ? 'N/A' : `${scr.avgLoadMs} ms`}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-900 font-semibold">{scr.p95LoadMs == null ? 'N/A' : `${scr.p95LoadMs} ms`}</td>
-                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgFps.toFixed(1)}</td>
-                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.jankCount}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.avgFps == null ? 'N/A' : scr.avgFps.toFixed(1)}</td>
+                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-700">{scr.jankCount ?? 'N/A'}</td>
                     <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-500">
-                      {scr.layoutAvgMs}ms / {scr.drawAvgMs}ms
+                      {scr.layoutAvgMs == null ? 'N/A' : `${scr.layoutAvgMs}ms`} / {scr.drawAvgMs == null ? 'N/A' : `${scr.drawAvgMs}ms`}
                     </td>
                     <td className="py-2.5 text-right font-semibold">
                       <span className={status === 'Critical' ? 'text-red-600' : status === 'Warning' ? 'text-amber-600' : 'text-emerald-600'}>

@@ -748,13 +748,13 @@ function PerfettoTraceCanvas({
 }
 
 function CapturedTraceFiles({ session }: { session: SessionData }) {
-  const files = (session.attachments ?? []).filter((item) => item.kind === 'perfetto');
+  const files = (session.attachments ?? []).filter((item) => item.kind === 'perfetto' || item.kind === 'stackshot');
   if (files.length === 0) return null;
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-slate-900">Captured .pftrace files</h2>
       <p className="mt-1 text-xs text-slate-500">
-        These files were pulled from the Android device. Open one in the Perfetto UI. MPIDP does not turn the binary into slices.
+        A .pftrace opens in the Perfetto UI. A stackshot JSON is the sampled call stacks pymobiledevice3 returned from the iPhone. MPIDP does not turn either file into a flame graph.
       </p>
       <ul className="mt-3 space-y-1 text-xs">
         {files.map((file) => (

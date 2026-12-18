@@ -192,18 +192,19 @@ export function screensFromMetrics(metrics: MetricPoint[]): ScreenPerfRecord[] {
     const loads = points.map((point) => point.screenLoadMs).filter((value): value is number => value != null);
     const sortedLoads = [...loads].sort((a, b) => a - b);
     const p95LoadMs = sortedLoads.length ? sortedLoads[Math.min(sortedLoads.length - 1, Math.ceil(sortedLoads.length * 0.95) - 1)] : null;
-    const fps = points.map((point) => point.fps).filter((value) => value != null);
+    const fps = points.map((point) => point.fps).filter((value): value is number => value != null);
+    const janks = points.map((point) => point.renderJanks).filter((value): value is number => value != null);
     const layouts = points.map((point) => point.layoutMeasureMs).filter((value): value is number => value != null);
     const draws = points.map((point) => point.drawTimeMs).filter((value): value is number => value != null);
     return {
       screenName,
       avgLoadMs: avg(loads),
       p95LoadMs,
-      avgFps: avg(fps) ?? 0,
-      jankCount: points.reduce((sum, point) => sum + (point.renderJanks ?? 0), 0),
+      avgFps: avg(fps),
+      jankCount: janks.length ? janks.reduce((sum, value) => sum + value, 0) : null,
       navCount: 1,
-      layoutAvgMs: avg(layouts) ?? 0,
-      drawAvgMs: avg(draws) ?? 0,
+      layoutAvgMs: avg(layouts),
+      drawAvgMs: avg(draws),
     };
   });
 }
