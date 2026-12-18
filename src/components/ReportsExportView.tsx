@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Archive, Download, FileCode2, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react';
+import { Archive, CheckCircle2, Download, FileCode2, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react';
 import { computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets } from '../lib/analytics';
 import { buildUiFixBrief } from '../lib/uiFixBrief';
 import {
   buildCsvBundle,
+  csvHasRows,
   buildStandaloneHtmlReport,
   buildZipDiagnosticBundle,
   encryptSessionJson,
@@ -56,7 +57,9 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
   };
 
   const handleCsvExport = (filename: string) => {
-    triggerDownload(`${session.sessionId}_${filename}`, csvBundle[filename], 'text/csv;charset=utf-8');
+    const csv = csvBundle[filename];
+    if (!csv || !csvHasRows(csv)) return;
+    triggerDownload(`${session.sessionId}_${filename}`, csv, 'text/csv;charset=utf-8');
     setExportStatus(`Exported ${session.sessionId}_${filename}.`);
   };
 
@@ -238,21 +241,37 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
           <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Tabular CSV Datasets</h2>
-            <p className="text-xs text-slate-500">Download individual numerical telemetry tables for spreadsheet or Python analysis</p>
+            <p className="text-xs text-slate-500">A green check means the file has rows after the header. Only those files can be downloaded.</p>
           </div>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          {Object.keys(csvBundle).map((filename) => (
-            <button
-              key={filename}
-              type="button"
-              onClick={() => handleCsvExport(filename)}
-              className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 hover:bg-slate-100"
-            >
-              <span className="truncate">{filename}</span>
-              <Download className="h-3.5 w-3.5 text-slate-500 shrink-0 ml-2" />
-            </button>
-          ))}
+          {Object.keys(csvBundle).map((filename) => {
+            const ready = csvHasRows(csvBundle[filename]);
+            return (
+              <button
+                key={filename}
+                type="button"
+                disabled={!ready}
+                aria-label={ready ? `Download ${filename}` : `${filename} has no data rows`}
+                onClick={() => handleCsvExport(filename)}
+                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-mono ${
+                  ready
+                    ? 'border-emerald-300 bg-emerald-50 text-slate-800 hover:bg-emerald-100'
+                    : 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400'
+                }`}
+              >
+                <span className="truncate">{filename}</span>
+                {ready ? (
+                  <span className="ml-2 inline-flex shrink-0 items-center gap-1 text-emerald-600">
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                ) : (
+                  <span className="ml-2 shrink-0 text-[10px] font-sans font-semibold uppercase tracking-wide text-slate-400">No rows</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 

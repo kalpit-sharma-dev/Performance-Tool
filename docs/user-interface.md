@@ -109,7 +109,7 @@ Exports the active session:
 - Print / PDF, which opens the browser print dialog on a print view
 - JSON, or AES-GCM JSON when **Encrypt local exports** is on
 - A separate encrypted JSON download
-- CSV files for metrics, APIs, logs, crashes, storage, and journeys
+- CSV files for metrics, APIs, logs, crashes, storage, and journeys. On Reports & Export, a green check marks a CSV that has rows after the header. A file that is only a header says "No rows" and cannot be downloaded. The ZIP leaves those header-only files out.
 
 Compare against another saved session before exporting the HTML report.
 

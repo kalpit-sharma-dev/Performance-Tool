@@ -29,6 +29,39 @@ function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
   return lines.join('\n');
 }
 
+/** True when the CSV has a row after the header with at least one filled cell. */
+export function csvHasRows(csv: string): boolean {
+  const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+  return lines.slice(1).some((line) => splitCsvLine(line).some((cell) => cell !== ''));
+}
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quoted) {
+      if (char === '"' && line[index + 1] === '"') {
+        current += '"';
+        index += 1;
+      } else if (char === '"') {
+        quoted = false;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === ',') {
+      cells.push(current.trim());
+      current = '';
+    } else current += char;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
 export function buildCsvBundle(session: SessionData): Record<string, string> {
   const cpuCsv = toCsv(
     ['timestamp', 'offset_ms', 'app_cpu_percent', 'device_cpu_percent', 'cpu_freq_mhz', 'threads', 'active_screen'],
@@ -547,7 +580,7 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
   const csvFolder = root.folder('csv');
   if (csvFolder) {
     for (const [name, content] of Object.entries(csvs)) {
-      csvFolder.file(name, content);
+      if (csvHasRows(content)) csvFolder.file(name, content);
     }
   }
 
