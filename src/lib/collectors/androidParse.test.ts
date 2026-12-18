@@ -14,7 +14,7 @@ import {
   splitMarkedSections,
 } from './androidParse';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
-import { attachProfileStore, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
+import { attachProfileStore, joinShellScript, resumeProfile, startReplayProfile, stopProfile } from './profileLoop';
 import { buildReplaySample, expectedReplayPoint } from './replayCapture';
 
 test('marked adb sections still split when Windows adb returns CRLF', () => {
@@ -22,6 +22,17 @@ test('marked adb sections still split when Windows adb returns CRLF', () => {
   const sections = splitMarkedSections(blob);
   assert.equal(sections.CPUINFO.trim(), 'cpu line');
   assert.equal(sections.MEMINFO.trim(), 'mem line');
+});
+
+test('adb shell join keeps a command after then instead of a semicolon', () => {
+  const joined = joinShellScript(`echo ---PROC---
+if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then
+  rx=$(cat /proc/uid_stat/$uid/tcp_rcv)
+fi
+echo done`);
+  assert.equal(joined.includes('then;'), false);
+  assert.match(joined, /then rx=/);
+  assert.match(joined, /fi; echo done/);
 });
 
 test('pm package list keeps package names and ignores version text', () => {

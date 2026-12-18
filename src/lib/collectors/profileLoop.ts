@@ -162,12 +162,26 @@ function newSessionId(): string {
   return `SESSION_${stamp}_${Math.floor(100 + Math.random() * 900)}`;
 }
 
-async function adbShell(serial: string, script: string, timeoutMs = 12000): Promise<string> {
-  const oneLine = script
+/** Join a shell script for `adb shell`. A semicolon after then, else, do, or { is a syntax error. */
+export function joinShellScript(script: string): string {
+  const lines = script
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join('; ');
+    .filter((line) => line.length > 0);
+  let joined = '';
+  for (const line of lines) {
+    if (!joined) {
+      joined = line;
+      continue;
+    }
+    const control = /(?:^|[\s;])(?:then|else|do|\{)$/.test(joined);
+    joined = control ? `${joined} ${line}` : `${joined}; ${line}`;
+  }
+  return joined;
+}
+
+async function adbShell(serial: string, script: string, timeoutMs = 12000): Promise<string> {
+  const oneLine = joinShellScript(script);
   const result = await execCommand(adbBin(), ['-s', serial, 'shell', oneLine], timeoutMs);
   if (result.missing) throw new Error('adb is not installed or not on PATH');
   if (result.code !== 0 && !String(result.stdout).trim()) {
@@ -460,14 +474,8 @@ async function readAndroidSample(
       `uid=$(dumpsys package ${packageName} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1)`,
       'echo "UID:${uid}"',
       'rx=""; tx=""',
-      'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then',
-      `  rx=$(awk -v u="$uid" '$4==u {s+=$6} END {print s+0}' /proc/net/xt_qtaguid/stats)`,
-      `  tx=$(awk -v u="$uid" '$4==u {s+=$8} END {print s+0}' /proc/net/xt_qtaguid/stats)`,
-      'fi',
-      'if [ -z "$rx" ] && [ -n "$uid" ] && [ -r "/proc/uid_stat/$uid/tcp_rcv" ]; then',
-      '  rx=$(cat /proc/uid_stat/$uid/tcp_rcv)',
-      '  tx=$(cat /proc/uid_stat/$uid/tcp_snd)',
-      'fi',
+      'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx=$(awk -v u="$uid" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx=$(awk -v u="$uid" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
+      'if [ -z "$rx" ] && [ -n "$uid" ] && [ -r "/proc/uid_stat/$uid/tcp_rcv" ]; then rx=$(cat /proc/uid_stat/$uid/tcp_rcv); tx=$(cat /proc/uid_stat/$uid/tcp_snd); fi',
       'echo "NETBYTES:${rx}:${tx}"',
       'echo ---DISPLAY---',
       'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
@@ -731,9 +739,13 @@ async function tick(sessionId: string): Promise<void> {
       const session = requireStore().readSession(sessionId);
       if (!session || session.status !== 'running') return;
       job.nextAt = Date.now() + Math.max(250, session.samplingIntervalMs);
-      if (job.kind === 'capture-replay') await appendReplaySample(job, session);
-      else if (job.kind === 'adb') await appendAndroidSample(job, session);
-      else await appendIosSample(job, session);
+      try {
+        if (job.kind === 'capture-replay') await appendReplaySample(job, session);
+        else if (job.kind === 'adb') await appendAndroidSample(job, session);
+        else await appendIosSample(job, session);
+      } catch (error) {
+        pushLog(session, 'ERROR', 'Collector', error instanceof Error ? error.message : 'Sample failed', session.metrics.at(-1)?.offsetMs ?? 0);
+      }
       requireStore().writeSession(session);
     });
   } finally {
