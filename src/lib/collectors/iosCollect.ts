@@ -6,6 +6,14 @@ export interface IosProcessSample {
   pid: number | null;
   cpuPercent: number | null;
   memoryMb: number | null;
+  residentMb: number | null;
+  virtualMb: number | null;
+  anonMb: number | null;
+  compressedMb: number | null;
+  privateMb: number | null;
+  sharedMb: number | null;
+  purgeableMb: number | null;
+  wiredMb: number | null;
   threads: number | null;
   diskReadBytes: number | null;
   diskWriteBytes: number | null;
@@ -76,7 +84,9 @@ function jsonValues(text: string): unknown[] {
 }
 
 function bytesToMb(value: number | null): number | null {
-  if (value == null || value < 4096) return null;
+  if (value == null || value < 0) return null;
+  if (value === 0) return 0;
+  if (value < 1024) return null;
   return Number((value / (1024 * 1024)).toFixed(2));
 }
 
@@ -92,6 +102,14 @@ function processFromRecord(record: Record<string, unknown>): IosProcessSample | 
     pid: finite(record.pid),
     cpuPercent: cpu,
     memoryMb: bytesToMb(footprint) ?? bytesToMb(resident),
+    residentMb: bytesToMb(resident),
+    virtualMb: bytesToMb(finite(record.memVirtualSize)),
+    anonMb: bytesToMb(finite(record.memAnon)),
+    compressedMb: bytesToMb(finite(record.memCompressed)),
+    privateMb: bytesToMb(finite(record.memRPrvt)),
+    sharedMb: bytesToMb(finite(record.memRShrd)),
+    purgeableMb: bytesToMb(finite(record.memPurgeable)),
+    wiredMb: bytesToMb(finite(record.wiredSize)),
     threads: finite(record.threadCount),
     diskReadBytes: finite(record.diskBytesRead),
     diskWriteBytes: finite(record.diskBytesWritten),

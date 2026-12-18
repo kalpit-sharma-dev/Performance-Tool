@@ -124,10 +124,14 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
             Before launch: app CPU {session.launchComparison.before.appCpuPercent ?? 'UNAVAIL'}
             {session.launchComparison.before.appCpuPercent == null ? '' : '%'}, device CPU {session.launchComparison.before.deviceCpuPercent ?? 'UNAVAIL'}
             {session.launchComparison.before.deviceCpuPercent == null ? '' : '%'}, app threads {session.launchComparison.before.threads ?? 'UNAVAIL'}, device threads {session.launchComparison.before.deviceThreads ?? 'UNAVAIL'}
+            {session.launchComparison.before.appMemoryMb == null ? '' : `, app memory ${session.launchComparison.before.appMemoryMb} MB`}
+            {session.launchComparison.before.residentMemoryMb == null ? '' : `, resident ${session.launchComparison.before.residentMemoryMb} MB`}
             {session.launchComparison.before.hotThreads.length > 0 ? `, hot threads ${session.launchComparison.before.hotThreads.map((thread) => `${thread.name} ${thread.cpuPercent}%`).join(', ')}` : ''}.
             During launch: app CPU {session.launchComparison.during?.appCpuPercent ?? 'UNAVAIL'}
             {session.launchComparison.during?.appCpuPercent == null ? '' : '%'}, device CPU {session.launchComparison.during?.deviceCpuPercent ?? 'UNAVAIL'}
             {session.launchComparison.during?.deviceCpuPercent == null ? '' : '%'}, app threads {session.launchComparison.during?.threads ?? 'UNAVAIL'}, device threads {session.launchComparison.during?.deviceThreads ?? 'UNAVAIL'}
+            {session.launchComparison.during?.appMemoryMb == null ? '' : `, app memory ${session.launchComparison.during.appMemoryMb} MB`}
+            {session.launchComparison.during?.residentMemoryMb == null ? '' : `, resident ${session.launchComparison.during.residentMemoryMb} MB`}
             {session.launchComparison.during && session.launchComparison.during.hotThreads.length > 0 ? `, hot threads ${session.launchComparison.during.hotThreads.map((thread) => `${thread.name} ${thread.cpuPercent}%`).join(', ')}` : ''}.
           </p>
         </div>
@@ -156,6 +160,19 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           series={[
             { label: 'App', color: '#2563EB', values: session.metrics.map((point) => point.appCpuPercent) },
             { label: 'Device', color: '#0284C7', values: session.metrics.map((point) => point.deviceCpuPercent) },
+          ]}
+        />
+        <TimeSeriesChart
+          title="App memory"
+          unit="MB"
+          note="Android PSS and RSS, or iPhone physical footprint, resident RAM, anonymous memory, and compressed memory."
+          series={[
+            { label: 'App memory', color: '#B45309', values: session.metrics.map((point) => point.appMemoryMb) },
+            { label: 'Resident', color: '#C2410C', values: session.metrics.map((point) => point.residentMemoryMb) },
+            { label: 'Anonymous', color: '#9A3412', values: session.metrics.map((point) => point.anonMemoryMb) },
+            { label: 'Compressed', color: '#7C2D12', values: session.metrics.map((point) => point.compressedMemoryMb) },
+            { label: 'Java heap', color: '#92400E', values: session.metrics.map((point) => point.dalvikMemoryMb) },
+            { label: 'Native heap', color: '#475569', values: session.metrics.map((point) => point.nativeMemoryMb) },
           ]}
         />
         <TimeSeriesChart
@@ -226,7 +243,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">CPU Method Hotspots &amp; Stack Sampling</h2>
-              <p className="text-xs text-slate-500">Top sampled functions ranked by inclusive CPU time</p>
+              <p className="text-xs text-slate-500">Frames ranked by how many captured thread stacks include them. This share is not CPU time.</p>
             </div>
           </div>
 
@@ -237,15 +254,15 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                   <th className="py-2 pr-3 font-semibold">Function / Symbol</th>
                   <th className="py-2 pr-3 font-semibold">Thread</th>
                   <th className="py-2 pr-3 font-semibold">Category</th>
-                  <th className="py-2 pr-3 font-semibold text-right">Self CPU</th>
-                  <th className="py-2 font-semibold text-right">Total CPU</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Self share</th>
+                  <th className="py-2 font-semibold text-right">Stack share</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {session.cpuHotspots.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-4 text-slate-500">
-                      No method samples in this session. dumpsys cpuinfo reports process and thread CPU, not symbol stacks. A Perfetto trace from a connected Android device is the source for call stacks.
+                      No stack samples in this session. Android fills this from debuggerd when the phone allows it. iPhone fills it from a stackshot. The percentages are the share of captured threads whose stack includes that frame, not CPU time.
                     </td>
                   </tr>
                 )}
@@ -273,7 +290,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
               <p className="text-xs text-slate-500">
                 {session.collectionSource === 'recorded-example'
                   ? 'Recorded example stacks shipped with this demo. A device profile does not include symbol stacks.'
-                  : 'Click any stack frame to inspect self vs inclusive execution time.'}
+                  : 'Latest captured stack. Frame order is innermost first. This is a stack snapshot, not a timed flame graph.'}
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-slate-600">
@@ -334,7 +351,9 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
                   <span className="font-semibold text-slate-900">{selectedFrame.name}</span>
                   <span className="text-slate-600">
-                    Self: <strong>{selectedFrame.selfMs} ms</strong> · Total: <strong>{selectedFrame.totalMs} ms</strong> · Share: {selectedFrame.widthPct}% ({selectedFrame.category})
+                    {selectedFrame.selfMs > 0 || selectedFrame.totalMs > 16
+                      ? <>Self: <strong>{selectedFrame.selfMs} ms</strong> · Total: <strong>{selectedFrame.totalMs} ms</strong> · Share: {selectedFrame.widthPct}% ({selectedFrame.category})</>
+                      : <>Depth {selectedFrame.depth} · {selectedFrame.category}</>}
                   </span>
                 </div>
               )}
@@ -361,7 +380,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 {(session.threadSamples ?? []).length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-4 font-sans text-slate-500">
-                      No thread rows were collected. A live Android sample lists the process and the thread lines from dumpsys cpuinfo.
+                      No thread rows were collected. Android lists dumpsys cpuinfo threads. iPhone lists stackshot threads when that capture succeeds.
                     </td>
                   </tr>
                 )}
@@ -381,8 +400,8 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                     >
                       {t.state}
                     </td>
-                    <td className="py-2 pr-2 text-right text-slate-900">{t.cpuPercent.toFixed(1)}%</td>
-                    <td className="py-2 text-right text-slate-600">{t.cpuTimeMs} ms</td>
+                    <td className="py-2 pr-2 text-right text-slate-900">{session.device.osName === 'iOS' && t.cpuPercent === 0 && t.cpuTimeMs === 0 ? 'N/A' : `${t.cpuPercent.toFixed(1)}%`}</td>
+                    <td className="py-2 text-right text-slate-600">{session.device.osName === 'iOS' && t.cpuTimeMs === 0 ? 'N/A' : `${t.cpuTimeMs} ms`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -406,11 +425,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs font-mono tabular-nums">
             <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-200">
-              <div className="text-slate-500">Baseline PSS</div>
+              <div className="text-slate-500">Baseline memory</div>
               <div className="mt-1 text-sm font-bold text-slate-900">{leak.baselineMemoryMb} MB</div>
             </div>
             <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-200">
-              <div className="text-slate-500">Peak PSS</div>
+              <div className="text-slate-500">Peak memory</div>
               <div className="mt-1 text-sm font-bold text-slate-900">{leak.peakMemoryMb} MB</div>
             </div>
             <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-200">
@@ -440,8 +459,8 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           {metrics.length > 1 && (
             <div className="mt-4 pt-3 border-t border-slate-100">
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
-                <span>App PSS vs Dalvik vs Native Heap (MB)</span>
-                <span className="font-mono">Amber: PSS · Brown: Dalvik · Slate: Native</span>
+                <span>App memory vs heap (MB)</span>
+                <span className="font-mono">Amber: app memory · Brown: Java heap · Slate: native or iPhone anonymous</span>
               </div>
               <svg viewBox="0 0 540 130" className="w-full h-32 rounded-lg border border-slate-200 bg-slate-50">
                 {heapSegments(metrics, (point) => point.appMemoryMb, maxMem).map((points, idx) => (
@@ -473,7 +492,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 <tr className="border-b border-slate-200 text-slate-500">
                   <th className="py-2 pr-3 font-semibold">Snapshot</th>
                   <th className="py-2 pr-3 font-semibold">Offset</th>
-                  <th className="py-2 pr-3 font-semibold text-right">PSS (MB)</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Memory (MB)</th>
                   <th className="py-2 pr-3 font-semibold text-right">Dalvik</th>
                   <th className="py-2 pr-3 font-semibold text-right">Native</th>
                   <th className="py-2 font-semibold text-right">Retained Objs</th>
@@ -516,11 +535,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
         <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5">
           <div className="border-b border-slate-100 pb-3">
             <h2 className="text-sm font-semibold text-slate-900">Memory by Component &amp; Retainers</h2>
-            <p className="text-xs text-slate-500">Top subsystems consuming Dalvik/Native memory across screen lifecycles</p>
+              <p className="text-xs text-slate-500">Android App Summary, or the iPhone sysmon memory breakdown</p>
           </div>
           <div className="mt-3 space-y-2.5 text-xs">
             {(session.memoryByComponent ?? []).length === 0 && (
-              <p className="text-slate-500">No meminfo App Summary was stored for this session.</p>
+              <p className="text-slate-500">No memory breakdown was stored for this session.</p>
             )}
             {(session.memoryByComponent ?? []).map((slice) => (
               <div key={slice.component} className="space-y-1">
@@ -536,6 +555,29 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
               </div>
             ))}
           </div>
+        </div>
+
+        <div className="lg:col-span-12 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-semibold text-slate-900">Thread stacks</h2>
+            <p className="text-xs text-slate-500">Latest stackshot on iPhone, or debuggerd on Android. Innermost frame first.</p>
+          </div>
+          {(session.threadStacks ?? []).length === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">No thread stacks were captured for this session.</p>
+          ) : (
+            <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              {(session.threadStacks ?? []).slice(0, 8).map((thread) => (
+                <div key={thread.tid || thread.name} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                  <div className="font-mono font-semibold text-slate-900">{thread.name} #{thread.tid} · {thread.state}</div>
+                  <ol className="mt-1 space-y-0.5 font-mono text-slate-700">
+                    {thread.frames.slice(0, 8).map((frame, index) => (
+                      <li key={`${thread.tid}-${index}`}>{index} {frame}</li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5">

@@ -19,7 +19,7 @@ The session switcher lists saved captures. Fabricated example sessions are not s
 Session name, device, package, version, and collector source. Four cards:
 
 - App CPU, average and peak, plus cold, warm, and hot start when a `Displayed` line was captured
-- Memory and the leak check. View count comes from `dumpsys meminfo` when that line exists
+- Memory and the leak check. Peak app memory is Android PSS or iPhone physical footprint. Resident and anonymous figures appear when those samples included them. View count comes from `dumpsys meminfo` when that line exists
 - FPS, jank total, frame P95, API P95, and crash count. API P95 is N/A when no calls were logged
 - Battery percent, energy estimate, temperature, and thermal state
 
@@ -37,7 +37,7 @@ This is where a capture starts. The charts stay in this page. **Start device pro
 
 **Manual** leaves the phone and the screens to you. **Auto** starts as soon as capture starts: the tool opens every page, times how long it took to show, clicks safe controls, and on Android taps through the profiled app. Pay, transfer, password, and similar controls are not tapped. The tour result is listed on Live Monitor.
 
-On an Android device profile, **CPU and threads around app launch** shows app CPU, device CPU, app threads, device threads, and the hottest threads from a short read before the app is opened and again while it is launching. If the app was not running yet, app CPU and app threads stay empty and the device figures are still shown. A replay has no separate pre-launch read, so that card stays hidden.
+**CPU and threads around app launch** shows app CPU, device CPU, app threads, device threads, app memory, and resident memory from a short read before the app is opened and again while it is launching. If the app was not running yet, app CPU and app threads stay empty and the device figures are still shown. A replay has no separate pre-launch read, so that card stays hidden. When a stackshot or debuggerd dump succeeded, **Latest thread stacks** lists the innermost frame of each captured thread.
 
 **Connect a device**
 
@@ -60,11 +60,11 @@ On an Android device profile, **CPU and threads around app launch** shows app CP
 - Move the pointer across the Live Monitor chart or a dashboard chart. A tooltip follows the pointer and shows that sample's values. Dots sit on the Live Monitor lines at the same sample, and the readout under the chart updates with it.
 - **Janky frames** lists every sample that missed the refresh deadline. Red marks on the timeline are those samples. Click a row to put the cursor there. Each slow frame shows its duration, how far it ran past the deadline, and the input, animation, layout, draw, GPU, vsync delay, input latency, sync, draw-command, dequeue, queue, and GPU-done times. The longest stage is named as the cause, with the gfxinfo counters for missed Vsync, input latency, slow UI thread, bitmap uploads, and draw commands. The same row lists the frame percentiles, refresh rate, device CPU, frequency, per-core CPU, Java and native heap, GPU, screen load, battery, thermals, network, and disk when that sample measured them, plus the hottest threads, the App Summary memory split, gfxinfo histogram buckets at 16 ms or slower, and thermal or GPU readings taken then. Choreographer "Skipped frames", Davey, HWUI, StrictMode, and nearby warning or error logs from the app process are saved on the sample. Older captures that only stored a jank count still list the sample time, screen, and count.
 
-iPhone sessions sample battery, and process CPU, memory, display FPS, and network when pymobiledevice3 can read them. Jank counts stay empty.
+iPhone sessions sample battery, and process CPU, physical footprint, resident and anonymous memory, display FPS, network, and thread stacks when pymobiledevice3 can read them. iOS has no PSS or Java heap. The native and heap series use anonymous memory, and the labels say so.
 
 ## CPU & Memory
 
-App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. App CPU is one core at a time (100% fills one core) and comes from `/proc/<pid>/stat`. Device CPU is the whole phone on a 0–100 scale and comes from `/proc/stat`. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, PSS, Java heap, and native heap follow. Heap lines stay empty when meminfo did not include them. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
+App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. App CPU is one core at a time (100% fills one core) and comes from `/proc/<pid>/stat`. Device CPU is the whole phone on a 0–100 scale and comes from `/proc/stat`. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, app memory, heap, and the iPhone resident, anonymous, and compressed figures follow. Heap lines stay empty when the collector did not read them. The thread stack panel shows the latest debuggerd or stackshot frames. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
 
 ## Battery & Network
 

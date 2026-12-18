@@ -62,12 +62,17 @@ const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 100, info: 'Whole device, 0–100, from /proc/stat. 100% means every core was busy, including time spent waiting on disk.' },
   { key: 'hotCorePercent', label: 'Hottest core', unit: '%', group: 'CPU', color: '#0369A1', maxScale: 100, info: 'The busiest core in this sample, from /proc/stat.' },
   { key: 'threads', label: 'Threads', unit: '', group: 'CPU', color: '#3B82F6', maxScale: 300, info: 'Tasks in /proc/<pid>/task for the app process' },
-  { key: 'appMemoryMb', label: 'App Memory MB', unit: 'MB', group: 'Memory', color: '#B45309', maxScale: 1200, info: 'App Proportional Set Size (PSS) in MB' },
+  { key: 'appMemoryMb', label: 'App Memory MB', unit: 'MB', group: 'Memory', color: '#B45309', maxScale: 1200, info: 'Android PSS, or iPhone physical footprint, in MB' },
+  { key: 'residentMemoryMb', label: 'Resident RAM MB', unit: 'MB', group: 'Memory', color: '#C2410C', maxScale: 1200, info: 'Android TOTAL RSS, or iPhone resident memory from sysmon.' },
+  { key: 'anonMemoryMb', label: 'Anonymous / heap MB', unit: 'MB', group: 'Memory', color: '#9A3412', maxScale: 800, info: 'iPhone anonymous memory, the malloc and heap pages. Empty on Android.' },
+  { key: 'compressedMemoryMb', label: 'Compressed MB', unit: 'MB', group: 'Memory', color: '#7C2D12', maxScale: 400, info: 'iPhone compressed memory. Empty on Android.' },
+  { key: 'privateMemoryMb', label: 'Private memory MB', unit: 'MB', group: 'Memory', color: '#EA580C', maxScale: 800, info: 'Android private dirty pages, or iPhone private resident memory.' },
+  { key: 'virtualMemoryMb', label: 'Virtual MB', unit: 'MB', group: 'Memory', color: '#FDBA74', maxScale: 8000, info: 'iPhone virtual memory size. Empty on Android.' },
   { key: 'deviceMemoryMb', label: 'Device Memory MB', unit: 'MB', group: 'Memory', color: '#D97706', maxScale: 7000, info: 'Total device RAM used in MB' },
   { key: 'dalvikMemoryMb', label: 'App Memory Dalvik MB', unit: 'MB', group: 'Memory', color: '#92400E', maxScale: 800, info: 'Managed JVM/ART Dalvik heap (Android only)' },
-  { key: 'nativeMemoryMb', label: 'App Memory Native MB', unit: 'MB', group: 'Memory', color: '#78350F', maxScale: 800, info: 'Native C/C++ & graphics allocation heap' },
-  { key: 'heapUsedMb', label: 'Java heap used', unit: 'MB', group: 'Memory', color: '#A16207', maxScale: 800, info: 'Java heap used. Falls back to Java heap PSS when the size columns are missing.' },
-  { key: 'heapAllocatedMb', label: 'Java heap allocated', unit: 'MB', group: 'Memory', color: '#854D0E', maxScale: 800, info: 'Java heap allocated. Falls back to Java heap PSS when the size columns are missing.' },
+  { key: 'nativeMemoryMb', label: 'App Memory Native MB', unit: 'MB', group: 'Memory', color: '#78350F', maxScale: 800, info: 'Android native heap. On iPhone this series is the anonymous memory, the closest heap figure sysmon reports.' },
+  { key: 'heapUsedMb', label: 'Java heap used', unit: 'MB', group: 'Memory', color: '#A16207', maxScale: 800, info: 'Android Java heap used. On iPhone this series is anonymous memory.' },
+  { key: 'heapAllocatedMb', label: 'Heap allocated', unit: 'MB', group: 'Memory', color: '#854D0E', maxScale: 800, info: 'Android Java heap allocated. On iPhone this series is private resident memory.' },
   { key: 'gcPauseMs', label: 'GC pause', unit: 'ms', group: 'Memory', color: '#713F12', maxScale: 50, info: 'Sum of ART GC pauses in this sample. Empty when logcat showed no new GC.' },
   { key: 'fps', label: 'FPS', unit: 'FPS', group: 'Render', color: '#7C3AED', maxScale: 65, info: 'Frames rendered divided by the gfxinfo stats window. On iPhone this is Core Animation display FPS.' },
   { key: 'renderJanks', label: 'Render Janks', unit: 'Janks', group: 'Render', color: '#9333EA', maxScale: 140, info: 'Missed VSync frames causing visible stutter' },
@@ -118,6 +123,11 @@ const DEFAULT_ENABLED: Record<MetricSeriesKey, boolean> = {
   deviceCpuPercent: true,
   threads: true,
   appMemoryMb: true,
+  residentMemoryMb: true,
+  anonMemoryMb: true,
+  compressedMemoryMb: false,
+  privateMemoryMb: false,
+  virtualMemoryMb: false,
   deviceMemoryMb: false,
   dalvikMemoryMb: false,
   nativeMemoryMb: false,
@@ -199,6 +209,8 @@ function sampleContext(point: MetricPoint): string {
   const parts: string[] = [];
   if (point.appCpuPercent != null) parts.push(`App CPU ${point.appCpuPercent.toFixed(1)}%`);
   if (point.appMemoryMb != null) parts.push(`Memory ${point.appMemoryMb.toFixed(1)} MB`);
+  if (point.residentMemoryMb != null) parts.push(`Resident ${point.residentMemoryMb.toFixed(1)} MB`);
+  if (point.anonMemoryMb != null) parts.push(`Anonymous ${point.anonMemoryMb.toFixed(1)} MB`);
   if (point.threads != null) parts.push(`${point.threads} threads`);
   if (point.viewCount != null) parts.push(`${point.viewCount} views`);
   if (point.gcPauseMs != null && point.gcPauseMs > 0) parts.push(`GC ${point.gcPauseMs.toFixed(1)} ms`);
@@ -226,6 +238,10 @@ function jankFacts(point: MetricPoint): Array<{ label: string; value: string }> 
     fact('Device CPU', num(point.deviceCpuPercent, 1, '%')),
     fact('CPU freq', num(point.cpuFreqMhz, 0, ' MHz')),
     fact('Cores', cores || null),
+    fact('Resident', num(point.residentMemoryMb, 1, ' MB')),
+    fact('Anonymous', num(point.anonMemoryMb, 1, ' MB')),
+    fact('Compressed', num(point.compressedMemoryMb, 1, ' MB')),
+    fact('Private', num(point.privateMemoryMb, 1, ' MB')),
     fact('Java', num(point.dalvikMemoryMb, 1, ' MB')),
     fact('Native', num(point.nativeMemoryMb, 1, ' MB')),
     fact('Heap used', num(point.heapUsedMb, 1, ' MB')),
@@ -465,6 +481,8 @@ export function LiveProfilerView({
                       <div>App CPU {snap.appCpuPercent == null ? 'UNAVAIL' : `${snap.appCpuPercent}%`}</div>
                       <div>Device CPU {snap.deviceCpuPercent == null ? 'UNAVAIL' : `${snap.deviceCpuPercent}%`}</div>
                       <div>App threads {snap.threads == null ? 'UNAVAIL' : snap.threads}</div>
+                      <div>App memory {snap.appMemoryMb == null ? 'UNAVAIL' : `${snap.appMemoryMb} MB`}</div>
+                      <div>Resident {snap.residentMemoryMb == null ? 'UNAVAIL' : `${snap.residentMemoryMb} MB`}</div>
                       <div>Device threads {snap.deviceThreads == null ? 'UNAVAIL' : snap.deviceThreads}</div>
                       <div>Processes {snap.processCount == null ? 'UNAVAIL' : snap.processCount}</div>
                       <div>{snap.appRunning ? 'App process was running' : 'App process was not running'}</div>
@@ -477,6 +495,18 @@ export function LiveProfilerView({
               );
             })}
           </div>
+        </div>
+      )}
+      {(session.threadStacks?.length ?? 0) > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">Latest thread stacks</h2>
+          <ul className="mt-2 max-h-40 space-y-1 overflow-auto font-mono text-slate-700">
+            {session.threadStacks?.slice(0, 6).map((thread) => (
+              <li key={`${thread.tid}-${thread.name}`}>
+                {thread.name} #{thread.tid} · {thread.frames[0] ?? 'no frames'}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {(session.autoTour?.length ?? 0) > 0 && (

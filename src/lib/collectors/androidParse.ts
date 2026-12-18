@@ -271,6 +271,8 @@ function firstNumber(line: string): number | null {
 
 export function parseMeminfo(text: string, procMeminfo: string): {
   appPssMb: number | null;
+  appRssMb: number | null;
+  privateDirtyMb: number | null;
   javaMb: number | null;
   nativeMb: number | null;
   heapUsedMb: number | null;
@@ -290,8 +292,11 @@ export function parseMeminfo(text: string, procMeminfo: string): {
   const javaSummary = summary.match(/Java Heap:\s+([\d,]+)/i);
   const nativeSummary = summary.match(/Native Heap:\s+([\d,]+)/i);
   const totalPss = summary.match(/TOTAL PSS:\s+([\d,]+)/i) ?? summary.match(/^\s*TOTAL:\s+([\d,]+)/im);
+  const totalRss = summary.match(/TOTAL RSS:\s+([\d,]+)/i);
 
   let appPssKb = totalPss ? Number(totalPss[1].replace(/,/g, '')) : null;
+  let appRssKb = totalRss ? Number(totalRss[1].replace(/,/g, '')) : null;
+  let privateDirtyKb: number | null = null;
   let javaKb = javaSummary ? Number(javaSummary[1].replace(/,/g, '')) : null;
   let nativeKb = nativeSummary ? Number(nativeSummary[1].replace(/,/g, '')) : null;
 
@@ -301,6 +306,11 @@ export function parseMeminfo(text: string, procMeminfo: string): {
   const totalLine = table.split(/\r?\n/).find((line) => /^\s*TOTAL\s+[\d,]/.test(line));
 
   if (appPssKb === null && totalLine) appPssKb = firstNumber(totalLine);
+  if (totalLine) {
+    const totalNums = [...totalLine.matchAll(/[\d,]+/g)].map((match) => Number(match[0].replace(/,/g, '')));
+    if (totalNums.length >= 2) privateDirtyKb = totalNums[1];
+    if (appRssKb === null && /Rss/i.test(table) && totalNums.length >= 5) appRssKb = totalNums[4];
+  }
   if (javaKb === null && (dalvikLine || javaTableLine)) javaKb = firstNumber((dalvikLine ?? javaTableLine) as string);
   if (nativeKb === null && nativeTableLine) nativeKb = firstNumber(nativeTableLine);
 
@@ -333,6 +343,8 @@ export function parseMeminfo(text: string, procMeminfo: string): {
 
   return {
     appPssMb: appPssKb === null ? null : kbToMb(appPssKb),
+    appRssMb: appRssKb === null ? null : kbToMb(appRssKb),
+    privateDirtyMb: privateDirtyKb === null ? null : kbToMb(privateDirtyKb),
     javaMb: javaKb === null ? null : kbToMb(javaKb),
     nativeMb: nativeKb === null ? null : kbToMb(nativeKb),
     heapUsedMb: heapUsedKb === null ? null : kbToMb(heapUsedKb),
@@ -975,6 +987,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       perCoreCpuPercent: perCore,
       appMemoryMb: memory.appPssMb,
       deviceMemoryMb: memory.deviceUsedMb,
+      residentMemoryMb: memory.appRssMb,
+      privateMemoryMb: memory.privateDirtyMb,
       dalvikMemoryMb: memory.javaMb,
       nativeMemoryMb: memory.nativeMb,
       heapUsedMb: memory.heapUsedMb ?? memory.javaMb,

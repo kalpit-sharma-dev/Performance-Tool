@@ -213,10 +213,12 @@ bucket rxBytes=50 txBytes=10`,
            Java Heap:    180224
          Native Heap:    143360
                TOTAL:    380000                          500000
+           TOTAL RSS:    420000
       TOTAL SWAP PSS:         0`,
     'MemTotal:        8024124 kB\nMemAvailable:    3011224 kB\n'
   );
   assert.equal(memory.appPssMb, 371.09);
+  assert.equal(memory.appRssMb, Number((420000 / 1024).toFixed(2)));
   assert.equal(memory.javaMb, 176);
   assert.equal(memory.nativeMb, 140);
   assert.equal(memory.deviceUsedMb, 4895.41);
@@ -285,6 +287,7 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.inputEventsMs, expected.inputEventsMs);
     assert.equal(parsed.point.animationsMs, expected.animationsMs);
     assert.equal(parsed.point.appMemoryMb, expected.appMemoryMb);
+    assert.equal(parsed.point.residentMemoryMb, expected.residentMemoryMb);
     assert.equal(parsed.point.dalvikMemoryMb, expected.javaMb);
     assert.equal(parsed.point.nativeMemoryMb, expected.nativeMb);
     assert.equal(parsed.point.heapUsedMb, expected.heapUsedMb);

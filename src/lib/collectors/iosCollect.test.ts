@@ -20,6 +20,14 @@ const SYSMON = `
     "execName": "/private/var/containers/Bundle/Application/ABC/Example.app/Example",
     "cpuUsage": 18.5,
     "physFootprint": 389021696,
+    "memResidentSize": 420000000,
+    "memVirtualSize": 8000000000,
+    "memAnon": 120000000,
+    "memCompressed": 8000000,
+    "memRPrvt": 150000000,
+    "memRShrd": 40000000,
+    "memPurgeable": 2000000,
+    "wiredSize": 16384,
     "threadCount": 12,
     "pid": 440,
     "diskBytesRead": 1000,
@@ -36,6 +44,9 @@ test('sysmon process snapshot keeps the matching app CPU and memory', () => {
   assert.equal(app?.name, 'Example');
   assert.equal(app?.cpuPercent, 18.5);
   assert.equal(app?.memoryMb, Number((389021696 / (1024 * 1024)).toFixed(2)));
+  assert.equal(app?.residentMb, Number((420000000 / (1024 * 1024)).toFixed(2)));
+  assert.equal(app?.anonMb, Number((120000000 / (1024 * 1024)).toFixed(2)));
+  assert.equal(app?.compressedMb, Number((8000000 / (1024 * 1024)).toFixed(2)));
   assert.equal(app?.threads, 12);
   assert.equal(app?.pid, 440);
   assert.equal(app?.powerScore, 12.5);

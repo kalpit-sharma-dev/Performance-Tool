@@ -17,7 +17,7 @@ export type DashboardId = 'cpu' | 'memory' | 'render' | 'power' | 'network' | 'o
 
 export const DASHBOARD_ORDER: Array<{ id: DashboardId; label: string; summary: string }> = [
   { id: 'cpu', label: 'CPU', summary: 'App CPU, device CPU, frequency, and thread count.' },
-  { id: 'memory', label: 'Memory', summary: 'App PSS, Java heap, native heap, and device memory.' },
+  { id: 'memory', label: 'Memory', summary: 'App memory, heap, resident RAM, and device memory.' },
   { id: 'render', label: 'Render', summary: 'Frame rate, jank, frame time, layout, draw, and GPU.' },
   { id: 'power', label: 'Power', summary: 'Battery level, temperature, current, voltage, energy, and thermal zones.' },
   { id: 'network', label: 'Network', summary: 'Throughput, signal, API latency, and disk rate.' },
@@ -86,8 +86,12 @@ export function buildDashboard(id: DashboardId, session: SessionData): Dashboard
       {
         title: 'App memory',
         unit: 'MB',
+        note: 'Android PSS, or iPhone physical footprint. Resident is Android RSS or iPhone resident RAM. Anonymous and compressed come from iPhone sysmon. Native heap on iPhone is anonymous memory.',
         series: [
-          series(metrics, 'App PSS', '#B45309', (point) => point.appMemoryMb),
+          series(metrics, 'App memory', '#B45309', (point) => point.appMemoryMb),
+          series(metrics, 'Resident', '#C2410C', (point) => point.residentMemoryMb),
+          series(metrics, 'Anonymous', '#9A3412', (point) => point.anonMemoryMb),
+          series(metrics, 'Compressed', '#7C2D12', (point) => point.compressedMemoryMb),
           series(metrics, 'Java heap', '#92400E', (point) => point.dalvikMemoryMb),
           series(metrics, 'Native heap', '#475569', (point) => point.nativeMemoryMb),
         ],

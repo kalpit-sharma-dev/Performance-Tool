@@ -67,4 +67,4 @@ export function iosBatteryPercent(battery: Record<string, string>): number | nul
 }
 
 export const IOS_COLLECTION_LIMIT =
-  'iOS live CPU, memory, FPS, and frame timings require Instruments or a MetricKit payload. Device discovery and battery level are read when libimobiledevice or devicectl is installed. Missing metrics are left uncollected.';
+  'iPhone CPU, physical footprint, resident and anonymous memory, FPS, and thread stacks are read with pymobiledevice3 when Developer Mode is on. Battery comes from libimobiledevice. iOS does not report Android PSS or a Java heap. Missing metrics are left uncollected.';

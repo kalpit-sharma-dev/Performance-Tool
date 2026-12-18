@@ -37,6 +37,7 @@ import {
   parseDfKilobytes,
   parseGetprop,
   parseMaxFreqGhz,
+  parseMeminfo,
   parseProcMeminfoKb,
   parseUptimeSeconds,
   splitMarkedSections,
@@ -57,6 +58,8 @@ import {
 import { componentReadingsForSample, framesBelowRefresh, parseDisplayRefreshHz, parseGraphicsCounters, parseIosRadioText, stampComponents } from './deviceComponents';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
 import { buildReplaySample, REPLAY_FRAME_COUNT, REPLAY_PACKAGE } from './replayCapture';
+import { parseDebuggerd, parseStackshot, stacksToHotspots, threadSamplesFromStacks } from './stackSample';
+import type { MemoryComponentSlice, ThreadStackSample } from '../types';
 
 export interface ProfileStore {
   readSession(id: string): SessionData | null;
@@ -92,6 +95,7 @@ interface ActiveJob {
   seenLogs: Set<string>;
   iosProcessName: string | null;
   iosRefreshHz: number | null;
+  stackWarned?: boolean;
   timer: ReturnType<typeof setInterval> | null;
 }
 
@@ -388,7 +392,19 @@ async function sampleLaunchCpu(serial: string, packageName: string, phase: Launc
     deviceThreads,
     processCount: processCount > 0 ? processCount : null,
     hotThreads,
+    appMemoryMb: null,
+    residentMemoryMb: null,
   };
+}
+
+async function sampleLaunchMemory(serial: string, packageName: string): Promise<{ appMemoryMb: number | null; residentMemoryMb: number | null }> {
+  try {
+    const dump = await adbShell(serial, `dumpsys meminfo ${packageName}`, 8000);
+    const memory = parseMeminfo(dump, '');
+    return { appMemoryMb: memory.appPssMb, residentMemoryMb: memory.appRssMb };
+  } catch {
+    return { appMemoryMb: null, residentMemoryMb: null };
+  }
 }
 
 async function exploreAndroidUi(job: ActiveJob, session: SessionData): Promise<void> {
@@ -838,7 +854,69 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   session.alerts = [...freshAlerts, ...session.alerts].slice(0, 50);
   rememberWarnings(job, session, parsed.warnings, offsetMs);
   if (session.collector) session.collector.lastSampleDurationMs = Date.now() - started;
+  if ((job.samplesTaken === 1 || job.samplesTaken % 5 === 0) && session.application.pid) {
+    await captureAndroidStacks(job, session, serial, offsetMs);
+  }
   await appendLogcat(job, session, serial, offsetMs);
+}
+
+function iosMemoryComponents(app: NonNullable<ReturnType<typeof matchAppProcess>>): MemoryComponentSlice[] {
+  const rows = [
+    ['Physical footprint', app.memoryMb],
+    ['Resident', app.residentMb],
+    ['Anonymous', app.anonMb],
+    ['Compressed', app.compressedMb],
+    ['Private resident', app.privateMb],
+    ['Shared resident', app.sharedMb],
+    ['Purgeable', app.purgeableMb],
+    ['Wired', app.wiredMb],
+  ] as const;
+  const present = rows.filter((row) => row[1] != null) as Array<[string, number]>;
+  const peak = present.reduce((max, row) => Math.max(max, row[1]), 0);
+  return present.map(([component, mb]) => ({
+    component,
+    allocatedMb: mb,
+    retainedMb: mb,
+    sharePct: peak > 0 ? Number(((mb / peak) * 100).toFixed(1)) : 0,
+  }));
+}
+
+function rememberStacks(session: SessionData, stacks: ThreadStackSample[]): void {
+  if (stacks.length === 0) return;
+  session.threadStacks = stacks.slice(0, 40);
+  const measuredCpu = (session.threadSamples ?? []).some((thread) => thread.cpuPercent > 0 || thread.cpuTimeMs > 0);
+  if (!measuredCpu) session.threadSamples = threadSamplesFromStacks(stacks);
+  const mapped = stacksToHotspots(stacks);
+  session.cpuHotspots = mapped.hotspots;
+  session.flameFrames = mapped.flames;
+}
+
+async function captureIosStacks(job: ActiveJob, session: SessionData, offsetMs: number): Promise<void> {
+  if (!job.serial) return;
+  try {
+    const text = await captureIosStackshot(job.serial, job.iosProcessName || job.packageName);
+    const stacks = parseStackshot(text, job.iosProcessName || job.packageName, session.application.pid || null);
+    rememberStacks(session, stacks);
+    if (stacks.length === 0 && !job.stackWarned) {
+      job.stackWarned = true;
+      pushLog(session, 'WARN', 'iOS', 'The stackshot did not include thread stacks for this app.', offsetMs);
+    }
+  } catch (error) {
+    if (!job.stackWarned) {
+      job.stackWarned = true;
+      pushLog(session, 'WARN', 'iOS', error instanceof Error ? error.message : 'Stackshot failed', offsetMs);
+    }
+  }
+}
+
+async function captureAndroidStacks(job: ActiveJob, session: SessionData, serial: string, offsetMs: number): Promise<void> {
+  const dump = await execCommand(adbBin(), ['-s', serial, 'shell', 'debuggerd', '-b', String(session.application.pid)], 6000);
+  const stacks = parseDebuggerd(`${dump.stdout}\n${dump.stderr}`);
+  rememberStacks(session, stacks);
+  if (stacks.length === 0 && !job.stackWarned) {
+    job.stackWarned = true;
+    pushLog(session, 'WARN', 'Collector', 'debuggerd did not return thread stacks. Many phones allow this only for a debuggable app or a root shell.', offsetMs);
+  }
 }
 
 function applyProcIo(job: ActiveJob, session: SessionData, text: string, elapsedMs?: number | null): void {
@@ -1185,10 +1263,18 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     threads: app?.threads ?? null,
     appMemoryMb: app?.memoryMb ?? null,
     deviceMemoryMb: system.deviceMemoryMb,
+    residentMemoryMb: app?.residentMb ?? null,
+    virtualMemoryMb: app?.virtualMb ?? null,
+    anonMemoryMb: app?.anonMb ?? null,
+    compressedMemoryMb: app?.compressedMb ?? null,
+    privateMemoryMb: app?.privateMb ?? null,
+    sharedMemoryMb: app?.sharedMb ?? null,
+    purgeableMemoryMb: app?.purgeableMb ?? null,
+    wiredMemoryMb: app?.wiredMb ?? null,
     dalvikMemoryMb: null,
-    nativeMemoryMb: null,
-    heapUsedMb: null,
-    heapAllocatedMb: null,
+    nativeMemoryMb: app?.anonMb ?? null,
+    heapUsedMb: app?.anonMb ?? null,
+    heapAllocatedMb: app?.privateMb ?? null,
     gcCount: null,
     gcPauseMs: null,
     fps,
@@ -1223,6 +1309,13 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
   }
   session.metrics.push(point);
   if (session.metrics.length > 3600) session.metrics.splice(0, session.metrics.length - 3600);
+  if (app) session.memoryByComponent = iosMemoryComponents(app);
+  if (app && point.memoryParts == null && session.memoryByComponent?.length) {
+    point.memoryParts = session.memoryByComponent.map((part) => ({ component: part.component, mb: part.allocatedMb }));
+  }
+  if (job.samplesTaken % 5 === 0) {
+    await captureIosStacks(job, session, offsetMs);
+  }
   if (app) {
     const summary = storageFromIo(
       job.samplesTaken === 0 ? null : { readBytes: job.prevReadBytes, writeBytes: job.prevWriteBytes, readOps: null, writeOps: null },
@@ -1245,6 +1338,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
     frameJank: renderJanks == null ? 'unavailable' : 'estimated',
     networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
+    nativeHeap: point.anonMemoryMb == null && point.nativeMemoryMb == null ? session.device.capabilities.nativeHeap : 'available',
     batteryDrainApp: 'unavailable',
   };
   session.screens = screensFromMetrics(session.metrics);
@@ -1361,13 +1455,22 @@ export async function captureIosStackshot(serial: string, packageName: string): 
   const safeSerial = assertId(serial, 'serial');
   const leaf = packageName.split('.').pop() || packageName;
   const attempts = [packageName, leaf].filter((value, index, all) => value && all.indexOf(value) === index);
-  let lastError = 'Stackshot did not return JSON.';
+  let lastError = 'Stackshot did not return thread stacks.';
+  for (const processName of attempts) {
+    const symbolicated = await runPymobiledevice(
+      ['developer', 'dvt', 'core-profile-session', 'stackshot', '--process', processName, '--udid', safeSerial],
+      20000
+    );
+    if (symbolicated.missing) throw new Error('pymobiledevice3 is not installed, so no iPhone stackshot was captured.');
+    const text = symbolicated.stdout.trim();
+    if (/Thread\s+\d+/.test(text)) return text;
+    lastError = toolFailure(symbolicated, lastError);
+  }
   for (const processName of attempts) {
     const result = await runPymobiledevice(
       ['developer', 'dvt', 'core-profile-session', 'stackshot', '--json', '--process', processName, '--udid', safeSerial],
       20000
     );
-    if (result.missing) throw new Error('pymobiledevice3 is not installed, so no iPhone stackshot was captured.');
     const text = result.stdout.trim();
     const start = Math.min(...[text.indexOf('{'), text.indexOf('[')].filter((index) => index >= 0));
     if (Number.isFinite(start)) {
@@ -1377,6 +1480,37 @@ export async function captureIosStackshot(serial: string, packageName: string): 
     lastError = toolFailure(result, lastError);
   }
   throw new Error(lastError);
+}
+
+async function sampleIosLaunch(
+  serial: string,
+  packageName: string,
+  appName: string,
+  phase: 'before' | 'during'
+): Promise<import('../types').LaunchCpuSnapshot | null> {
+  try {
+    const sysmon = await runPymobiledevice(['developer', 'dvt', 'sysmon', 'process', 'single', '--udid', serial], 12000);
+    const systemDump = await runPymobiledevice(['developer', 'dvt', 'sysmon', 'system', '--udid', serial], 8000);
+    const processes = parseSysmonProcesses(sysmon.stdout);
+    const app = matchAppProcess(processes, [packageName, appName]);
+    const system = parseSysmonSystem(systemDump.stdout);
+    const deviceThreads = processes.reduce((sum, process) => sum + (process.threads ?? 0), 0);
+    return {
+      at: new Date().toISOString(),
+      phase,
+      appRunning: app != null,
+      appCpuPercent: app?.cpuPercent ?? null,
+      deviceCpuPercent: system.deviceCpuPercent,
+      threads: app?.threads ?? null,
+      appMemoryMb: app?.memoryMb ?? null,
+      residentMemoryMb: app?.residentMb ?? null,
+      deviceThreads: deviceThreads > 0 ? deviceThreads : null,
+      processCount: app ? 1 : null,
+      hotThreads: [],
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function pauseOtherJobs(exceptId: string): Promise<void> {
@@ -1446,6 +1580,8 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
   let beforeLaunch: LaunchCpuSnapshot | null = null;
   try {
     beforeLaunch = await sampleLaunchCpu(serial, packageName, 'before');
+    const beforeMemory = await sampleLaunchMemory(serial, packageName);
+    beforeLaunch = { ...beforeLaunch, ...beforeMemory };
   } catch (error) {
     pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'CPU before launch was not read', 0);
   }
@@ -1459,6 +1595,8 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
   let duringLaunch: LaunchCpuSnapshot | null = null;
   try {
     duringLaunch = await sampleLaunchCpu(serial, packageName, 'during');
+    const duringMemory = await sampleLaunchMemory(serial, packageName);
+    duringLaunch = { ...duringLaunch, ...duringMemory };
   } catch (error) {
     pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'CPU during launch was not read', 0);
   }
@@ -1532,9 +1670,10 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     transport: 'ios',
     serial,
     overheadNote:
-      'iPhone battery comes from libimobiledevice. Process CPU, memory, display FPS, network bytes, and disk bytes come from pymobiledevice3 when Developer Mode is on. Jank counts, layout time, and Java heap are not provided by those tools.',
+      'iPhone battery comes from libimobiledevice. Process CPU, footprint, resident and anonymous memory, thread stacks, display FPS, network bytes, and disk bytes come from pymobiledevice3 when Developer Mode is on. Layout time and a Java heap are not provided by those tools.',
   });
   session.captureMode = input.captureMode === 'auto' ? 'auto' : 'manual';
+  const beforeLaunch = await sampleIosLaunch(serial, session.application.packageName, session.application.appName, 'before');
   let openedIos = false;
   if (session.application.packageName && session.application.packageName !== 'unknown.ios.app') {
     const launched = await runPymobiledevice(['developer', 'dvt', 'launch', session.application.packageName, '--udid', serial], 20000);
@@ -1552,6 +1691,8 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
       : `Profiling ${session.application.packageName} on ${serial}. CPU and memory are read from sysmon, FPS from Core Animation, and battery from ideviceinfo.`,
     0
   );
+  const duringLaunch = await sampleIosLaunch(serial, session.application.packageName, session.application.appName, 'during');
+  if (beforeLaunch) session.launchComparison = { before: beforeLaunch, during: duringLaunch };
   const job: ActiveJob = {
     sessionId: session.sessionId,
     kind: 'ios',

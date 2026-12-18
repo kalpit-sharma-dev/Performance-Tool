@@ -16,6 +16,7 @@ import {
 import type { ApiTraceRecord, DeviceInfo, LogEntry, MetricPoint, SessionAttachment, SessionData, TelemetrySettings } from './src/lib/types';
 import { postedDbQuery, postedHardware, postedJourney, postedSdk, postedSpan } from './src/lib/ingestRecords';
 import { sanitizeEndpoint } from './src/lib/collectors/httpCalls';
+import { parseStackshot, stacksToHotspots, threadSamplesFromStacks } from './src/lib/collectors/stackSample';
 import {
   attachProfileStore,
   captureAndroidScreenshot,
@@ -454,10 +455,21 @@ async function startServer(): Promise<void> {
       fs.mkdirSync(dir, { recursive: true });
       if (session.collector.transport === 'ios') {
         const body = await captureIosStackshot(session.collector.serial, session.application.packageName);
-        const dest = path.join(dir, `stackshot_${Date.now()}.json`);
+        const dest = path.join(dir, `stackshot_${Date.now()}.${body.trim().startsWith('{') || body.trim().startsWith('[') ? 'json' : 'txt'}`);
         fs.writeFileSync(dest, body);
         const attachment = await withCollectorLock(session.sessionId, async () => {
           const current = readSessionFile(session.sessionId) ?? session;
+          const stacks = parseStackshot(body, current.application.appName || current.application.packageName, current.application.pid || null);
+          if (stacks.length > 0) {
+            current.threadStacks = stacks.slice(0, 40);
+            const mapped = stacksToHotspots(stacks);
+            current.cpuHotspots = mapped.hotspots;
+            current.flameFrames = mapped.flames;
+            if (!(current.threadSamples ?? []).some((thread) => thread.cpuPercent > 0 || thread.cpuTimeMs > 0)) {
+              current.threadSamples = threadSamplesFromStacks(stacks);
+            }
+            writeSessionToDisk(current);
+          }
           return rememberAttachment(current, 'stackshot', dest, Buffer.byteLength(body));
         });
         res.json({ ok: true, bytes: Buffer.byteLength(body), file: path.basename(dest), attachment });

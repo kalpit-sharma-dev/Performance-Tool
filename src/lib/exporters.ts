@@ -35,11 +35,16 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
   );
 
   const memoryCsv = toCsv(
-    ['timestamp', 'offset_ms', 'app_pss_mb', 'device_memory_mb', 'dalvik_mb', 'native_mb', 'heap_used_mb', 'heap_allocated_mb', 'gc_count', 'gc_pause_ms'],
+    ['timestamp', 'offset_ms', 'app_memory_mb', 'resident_mb', 'anonymous_mb', 'compressed_mb', 'private_mb', 'virtual_mb', 'device_memory_mb', 'dalvik_mb', 'native_mb', 'heap_used_mb', 'heap_allocated_mb', 'gc_count', 'gc_pause_ms'],
     session.metrics.map((m) => [
       m.timestamp,
       m.offsetMs,
       m.appMemoryMb,
+      m.residentMemoryMb ?? '',
+      m.anonMemoryMb ?? '',
+      m.compressedMemoryMb ?? '',
+      m.privateMemoryMb ?? '',
+      m.virtualMemoryMb ?? '',
       m.deviceMemoryMb ?? 'UNAVAILABLE',
       m.dalvikMemoryMb ?? 'UNAVAILABLE',
       m.nativeMemoryMb ?? 'UNAVAILABLE',
@@ -251,7 +256,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   <div class="grid">
     <div class="kpi"><div class="kpi-label">App Performance Score</div><div class="kpi-val">${perfScore.score == null ? 'N/A' : `${perfScore.score}/100`} (${perfScore.grade})</div></div>
     <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu === 'N/A' ? 'N/A' : `${avgCpu}%`}</div></div>
-    <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</div></div>
+    <div class="kpi"><div class="kpi-label">Peak app memory</div><div class="kpi-val">${peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps === 'N/A' ? 'N/A' : `${avgFps} FPS`}</div></div>
     <div class="kpi"><div class="kpi-label">API P95 Latency</div><div class="kpi-val">${apiStats.p95} ms</div></div>
   </div>
@@ -460,8 +465,9 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
     'memory_metrics.json',
     JSON.stringify(
       {
-        samples: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, appMemoryMb: m.appMemoryMb, dalvikMemoryMb: m.dalvikMemoryMb, nativeMemoryMb: m.nativeMemoryMb, heapUsedMb: m.heapUsedMb, gcCount: m.gcCount })),
+        samples: session.metrics.map((m) => ({ timestamp: m.timestamp, offsetMs: m.offsetMs, appMemoryMb: m.appMemoryMb, residentMemoryMb: m.residentMemoryMb ?? null, anonMemoryMb: m.anonMemoryMb ?? null, compressedMemoryMb: m.compressedMemoryMb ?? null, privateMemoryMb: m.privateMemoryMb ?? null, virtualMemoryMb: m.virtualMemoryMb ?? null, dalvikMemoryMb: m.dalvikMemoryMb, nativeMemoryMb: m.nativeMemoryMb, heapUsedMb: m.heapUsedMb, gcCount: m.gcCount })),
         memoryByComponent: session.memoryByComponent ?? [],
+        threadStacks: session.threadStacks ?? [],
       },
       null,
       2

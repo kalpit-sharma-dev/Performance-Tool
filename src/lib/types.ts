@@ -78,6 +78,16 @@ export interface MetricPoint {
   perCoreCpuPercent?: number[] | null;
   appMemoryMb: number | null;
   deviceMemoryMb: number | null;
+  /** Resident RAM. Android TOTAL RSS, or iPhone memResidentSize. */
+  residentMemoryMb?: number | null;
+  virtualMemoryMb?: number | null;
+  /** iPhone anonymous memory, the malloc and heap pages. */
+  anonMemoryMb?: number | null;
+  compressedMemoryMb?: number | null;
+  privateMemoryMb?: number | null;
+  sharedMemoryMb?: number | null;
+  purgeableMemoryMb?: number | null;
+  wiredMemoryMb?: number | null;
   dalvikMemoryMb: number | null;
   nativeMemoryMb: number | null;
   heapUsedMb: number | null;
@@ -493,6 +503,13 @@ export interface FlameFrame {
   category: 'UI Thread' | 'SDK' | 'Network' | 'JSON/Parsing' | 'Crypto';
 }
 
+export interface ThreadStackSample {
+  tid: number;
+  name: string;
+  state: string;
+  frames: string[];
+}
+
 export interface MemoryComponentSlice {
   component: string;
   allocatedMb: number;
@@ -616,6 +633,8 @@ export interface LaunchCpuSnapshot {
   appCpuPercent: number | null;
   deviceCpuPercent: number | null;
   threads: number | null;
+  appMemoryMb?: number | null;
+  residentMemoryMb?: number | null;
   /** Threads across the whole device, including when the app is not running yet. */
   deviceThreads?: number | null;
   processCount: number | null;
@@ -666,6 +685,8 @@ export interface SessionData {
   alerts: AlertEvent[];
   cpuHotspots: CpuHotspotNode[];
   threadSamples?: ThreadCpuSample[];
+  /** Latest userspace stacks. iPhone stacks come from a stackshot. Android stacks come from debuggerd when the phone allows it. */
+  threadStacks?: ThreadStackSample[];
   flameFrames?: FlameFrame[];
   memoryByComponent?: MemoryComponentSlice[];
   lifecycleEvents?: LifecycleEvent[];
@@ -724,4 +745,9 @@ export type MetricSeriesKey =
   | 'hotCorePercent'
   | 'missedVsync'
   | 'slowUiThread'
-  | 'slowBitmapUploads';
+  | 'slowBitmapUploads'
+  | 'residentMemoryMb'
+  | 'anonMemoryMb'
+  | 'compressedMemoryMb'
+  | 'privateMemoryMb'
+  | 'virtualMemoryMb';

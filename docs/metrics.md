@@ -10,9 +10,11 @@ A value is stored only when the device command or the app’s own post contained
 | App CPU % | Delta of `utime` + `stime` in `/proc/<pid>/stat` for every process whose command line is the package or `package:…`, divided by the wall time since the previous sample. 100% is one full core, so the value can exceed 100. The first sample falls back to `dumpsys cpuinfo`, including a process row that starts with `+` because Android marks a newly seen process that way. Thread rows are not added on top of the process row | Same parser. The sample capture has no `/proc/<pid>/stat`, so it keeps the cpuinfo process row | `sysmon` `cpuUsage` for the matched process. It can exceed 100 |
 | Device CPU % | Delta of the aggregate `cpu` line in `/proc/stat`, 0–100. Idle is the only time left out, so iowait counts as used, the same way the `TOTAL` row does. The first sample, before a delta exists, uses that `TOTAL` row | Same parser, from the two `/proc/stat` snapshots in the capture | `sysmon system` `CPUUsage` when that field is present |
 | Per-core CPU % | Delta of two `/proc/stat` reads. Empty on the first sample | Same parser | Uncollected |
-| Thread count and per-thread CPU | `/proc/<pid>/task` (the `wc` padding is ignored) and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Per-thread CPU stays empty |
+| Thread count and per-thread CPU | `/proc/<pid>/task` (the `wc` padding is ignored) and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Thread names and states come from a stackshot |
+| Thread stacks | `debuggerd -b` about every fifth sample, when the phone allows it | Not in the sample capture | pymobiledevice3 stackshot about every fifth sample. Symbol names appear when the host has device symbols; otherwise frames stay as addresses |
 | App memory | `dumpsys meminfo` PSS | Same parser | `physFootprint` in MB |
-| Java heap and native heap | meminfo heap lines. PSS is not copied into the heap fields | Same parser | Uncollected |
+| Resident, anonymous, compressed, private, shared, purgeable, wired, virtual | `TOTAL RSS` and private dirty from the meminfo TOTAL line. Anonymous and compressed stay empty | `TOTAL RSS` from the sample capture | sysmon `memResidentSize`, `memAnon`, `memCompressed`, `memRPrvt`, `memRShrd`, `memPurgeable`, `wiredSize`, `memVirtualSize` |
+| Java heap and native heap | meminfo heap lines. PSS is not copied into the heap fields | Same parser | Anonymous memory is stored in the native and heap series, because iOS does not report a Java heap |
 | View and Activity counts | meminfo `Views` and `Activities` | Same parser | Uncollected |
 | Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10. Current and voltage fall back to `/sys/class/power_supply/battery/current_now` and `voltage_now` when the dump omits them. Current at 10000 or above is microamps. Voltage at 100000 or above is microvolts | Same parser | libimobiledevice battery domain. Temperature is centi-celsius when the value is in that range |
 | Thermal state | `dumpsys thermalservice` when it returns a status. Otherwise estimated from battery temperature, and the log says so | Same parser | Uncollected |
@@ -40,17 +42,17 @@ A value is stored only when the device command or the app’s own post contained
 | Disk rate | `/proc/<pid>/io` when it is readable, otherwise foreground plus background bytes from `/proc/uid_io/stats` for the app uid. The first sample uses a second read taken at the start of that sample | Same parser | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | GC pause | New `art` logcat lines that say `GC` and `paused`. The pause is summed. The total GC time is not used | Not in the sample capture | Uncollected |
 | Hottest core | Maximum of the per-core `/proc/stat` deltas | Same parser | Uncollected |
-| Launch CPU and threads | Two `/proc` reads 400 ms apart before the app is opened, and the same pair again after launch. App threads are the task count of every process of the package. Device threads are the `ps -A -T` count, so the before-launch row still has a thread figure when the app is not running | Not in the sample capture | Uncollected |
+| Launch CPU, threads, and memory | Two `/proc` reads 400 ms apart before the app is opened, and the same pair again after launch. App threads are the task count of every process of the package. Device threads are the `ps -A -T` count, so the before-launch row still has a thread figure when the app is not running. PSS and RSS come from `dumpsys meminfo` at the same moments | Not in the sample capture | sysmon process snapshot before the app is opened and again after launch, including footprint and resident memory |
 
 ## Not collected through adb or libimobiledevice
 
 These stay empty. The UI does not fill them with sample numbers.
 
-- Method hotspots and a flame graph. `dumpsys cpuinfo` has thread CPU, not symbol stacks. Capture a `.pftrace` and open it in the Perfetto UI.
+- A timed method profile. Stack rows are the latest debuggerd or stackshot snapshot. The share is how many captured threads include that frame, not CPU time. A `.pftrace` still has to be opened in the Perfetto UI for a full timeline.
 - SQL statement text, GPS, camera, and biometric timings. The app can post them. The host cannot see them.
 - User journeys and distributed spans, unless they are already on the session.
 - Hot start, unless a log line distinguishes it from a warm display.
-- iPhone jank counts, layout time, draw time, per-thread CPU, and Java heap. Display FPS is collected. Frame deadlines are not.
+- iPhone layout time, draw time, per-thread CPU, and Java heap. Display FPS is collected. Frame deadlines are not. Anonymous memory is the heap figure sysmon reports.
 - A per-component battery split (CPU versus radio versus display).
 - DNS, TLS, and TTFB, unless the HTTP log line included them.
 - Request and response bodies, Authorization headers, and query strings.

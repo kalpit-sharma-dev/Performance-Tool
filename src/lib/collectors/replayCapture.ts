@@ -33,6 +33,7 @@ export interface ReplayExpectation {
   appCpuPercent: number;
   deviceCpuPercent: number;
   appMemoryMb: number;
+  residentMemoryMb: number;
   javaMb: number;
   nativeMb: number;
   heapUsedMb: number;
@@ -70,6 +71,7 @@ export function expectedReplayPoint(index: number): ReplayExpectation {
     appCpuPercent: APP_CPU[slot],
     deviceCpuPercent: deviceCpuPercentFromProc(procStat(null), procStat(CORE_LOADS[slot])) ?? DEVICE_CPU[slot],
     appMemoryMb: kb(pssKb),
+    residentMemoryMb: kb(pssKb + 40000),
     javaMb: kb(javaKb),
     nativeMb: kb(nativeKb),
     heapUsedMb: kb(heapUsedKb),

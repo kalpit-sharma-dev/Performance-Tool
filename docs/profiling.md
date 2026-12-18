@@ -18,7 +18,7 @@
 
 5. Choose **Manual** or **Auto**. Check the authorization box. Click **Start device profile**.
 
-**Manual** leaves the phone to you. **Auto** starts with the capture: the dashboard opens every page, times the render, opens each section tab, and clicks safe controls. On Android it also taps through the profiled app and skips pay, transfer, and password controls. Before the app is opened, and again while it is launching, the collector records app CPU, device CPU, app threads, and device threads.
+**Manual** leaves the phone to you. **Auto** starts with the capture: the dashboard opens every page, times the render, opens each section tab, and clicks safe controls. On Android it also taps through the profiled app and skips pay, transfer, and password controls. Before the app is opened, and again while it is launching, the collector records app CPU, device CPU, app threads, device threads, PSS, and RSS. About every fifth sample it also asks `debuggerd` for thread stacks, when the phone allows that dump.
 
 The collector samples on the selected interval (2s, 1s, or 250ms). Each sample shells out to `adb` for `dumpsys` and `/proc`. Deep mode waits on that round trip, so it will not always hit 250ms.
 
@@ -54,7 +54,9 @@ The phone needs Developer Mode. On iOS 17 and later, pymobiledevice3 also needs 
 What each sample stores when the command returned it:
 
 - App CPU from `sysmon process single` `cpuUsage`
-- App memory from `physFootprint`, converted from bytes
+- App memory from `physFootprint`, plus resident, anonymous, compressed, private, shared, purgeable, wired, and virtual sizes when sysmon includes them
+- Thread stacks from a stackshot about every fifth sample
+- CPU, threads, footprint, and resident memory before the app is opened and again after launch
 - Device CPU from `sysmon system` when that snapshot includes `CPUUsage`
 - Display FPS from `developer dvt fps`. This is Core Animation for the screen. When device information also includes the refresh rate, jank is the frames below that refresh during the sample. Layout and draw times stay empty unless a graphics sample includes a frame time
 - Upload and download KB/s after two network samples for the matched process
@@ -65,7 +67,7 @@ What each sample stores when the command returned it:
 
 **Load apps** uses `pymobiledevice3 apps list` or `ideviceinstaller`. The process match uses the bundle id and the app name from that list.
 
-**Capture Screenshot** saves a PNG. **System Trace** saves a stackshot JSON. Neither file is parsed into a timeline.
+**Capture Screenshot** saves a PNG. **System Trace** saves a stackshot and, when the dump contains threads, fills the stack panel, hotspot table, and flame snapshot from it.
 
 On macOS, if libimobiledevice is not installed, `xcrun devicectl list devices` can still show the phone. That list does not include battery or samples.
 

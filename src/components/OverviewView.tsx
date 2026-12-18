@@ -36,6 +36,8 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
   const avgCpu = average(metrics.map((m) => m.appCpuPercent));
   const peakCpu = peak(metrics.map((m) => m.appCpuPercent));
   const peakMem = peak(metrics.map((m) => m.appMemoryMb));
+  const peakResident = peak(metrics.map((m) => m.residentMemoryMb));
+  const peakAnon = peak(metrics.map((m) => m.anonMemoryMb));
   const avgFps = average(metrics.map((m) => m.fps));
   const jankSamples = metrics.map((m) => m.renderJanks).filter((value): value is number => value != null);
   const totalJanks = jankSamples.length ? jankSamples.reduce((sum, value) => sum + value, 0) : null;
@@ -133,6 +135,8 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             {leak.slopeMbPerMin === 0 && leak.evidence.some((line) => line.includes('withheld'))
               ? 'Slope withheld on a short window'
               : `Slope ${leak.slopeMbPerMin >= 0 ? '+' : ''}${leak.slopeMbPerMin} MB/min`}
+            {peakResident === 'N/A' ? '' : ` · resident ${peakResident} MB`}
+            {peakAnon === 'N/A' ? '' : ` · anonymous ${peakAnon} MB`}
             {viewCount == null ? ' · view count not in meminfo' : ` · ${viewCount} views`}
           </p>
         </div>
