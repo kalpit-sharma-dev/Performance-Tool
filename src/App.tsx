@@ -19,6 +19,7 @@ import {
 import { BatteryNetworkView } from './components/BatteryNetworkView';
 import { CpuMemoryView } from './components/CpuMemoryView';
 import { DatabaseHardwareView } from './components/DatabaseHardwareView';
+import { DeviceConnectPanel } from './components/DeviceConnectPanel';
 import { LiveProfilerView } from './components/LiveProfilerView';
 import { DashboardsView } from './components/DashboardsView';
 import { OverviewView } from './components/OverviewView';
@@ -881,9 +882,20 @@ export default function App() {
               <div className="h-80 rounded-xl bg-slate-200 animate-pulse" />
             </div>
           ) : sessions.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
-              No sessions remain. Start a device profile or replay a sample capture from Live Monitor.
-            </div>
+            activeTab === 'live' ? (
+              <DeviceConnectPanel samplingMode={settings.samplingMode} onSessionReady={adoptMeasuredSession} />
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 space-y-3">
+                <p>No sessions yet. The phone can already be connected. Start the profile from Live Monitor.</p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('live')}
+                  className="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  Open Live Monitor
+                </button>
+              </div>
+            )
           ) : (
             <>
               {activeTab === 'overview' && (

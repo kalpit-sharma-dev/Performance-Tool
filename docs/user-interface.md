@@ -10,7 +10,7 @@ The desktop shell has three zones:
 
 On a narrow window the sidebar is replaced by a menu button. The drawer repeats the product name and the same pages.
 
-When no session is loaded, the main area says to start a device profile or replay a sample capture from **Live Monitor**. Pages that need a session stay behind that empty state.
+When no session is loaded, every page except **Live Monitor** says to start a profile there. Live Monitor still shows **Refresh devices**, **Load apps**, and **Start device profile**, so the first capture can be started with an empty session list.
 
 The session switcher lists saved captures. Fabricated example sessions are not shown.
 
