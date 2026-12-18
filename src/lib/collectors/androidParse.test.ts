@@ -105,6 +105,13 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.deviceCpuPercent, expected.deviceCpuPercent);
     assert.equal(parsed.point.fps, expected.fps);
     assert.equal(parsed.point.renderJanks, expected.renderJanks);
+    if (expected.renderJanks > 0) {
+      assert.ok((parsed.point.jankFrames?.length ?? 0) > 0);
+      assert.match(parsed.point.jankFrames?.[0].cause ?? '', /Layout and measure/);
+      assert.equal(parsed.point.missedVsync, expected.renderJanks);
+    } else {
+      assert.equal(parsed.point.jankFrames, undefined);
+    }
     assert.equal(parsed.point.layoutMeasureMs, expected.layoutMeasureMs);
     assert.equal(parsed.point.drawTimeMs, expected.drawTimeMs);
     assert.equal(parsed.point.inputEventsMs, expected.inputEventsMs);
@@ -247,6 +254,7 @@ test('a frame past the refresh deadline counts as jank when gfxinfo has no jank 
   assert.equal(gfx.jankFrames.length, 1);
   assert.ok(gfx.jankFrames[0].durationMs > gfx.jankFrames[0].deadlineMs);
   assert.equal(gfx.jankFrames[0].stage, 'unknown');
+  assert.match(gfx.jankFrames[0].cause, /did not split/);
 });
 
 test('a janky profile row names the stage that took the most time', () => {
@@ -262,5 +270,7 @@ test('a janky profile row names the stage that took the most time', () => {
   );
   assert.equal(gfx.jankFrames.length, 1);
   assert.equal(gfx.jankFrames[0].stage, 'draw');
+  assert.equal(gfx.jankFrames[0].drawMs, 30);
+  assert.match(gfx.jankFrames[0].cause, /Recording draw commands took 30\.0 ms/);
   assert.ok(gfx.jankFrames[0].overByMs > 0);
 });

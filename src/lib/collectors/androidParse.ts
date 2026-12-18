@@ -443,12 +443,7 @@ export function parseGfxinfo(
     const durationNs = completed - intended;
     if (durationNs > deadlineNs) {
       slowFrames += 1;
-      jankFrames.push({
-        durationMs: round(durationNs / 1e6, 2),
-        deadlineMs: round(deadlineNs / 1e6, 2),
-        overByMs: round((durationNs - deadlineNs) / 1e6, 2),
-        stage: slowestFrameStage({ inputStart, animStart, traversals, drawStart, syncQueued, swapBuffers, completed }),
-      });
+      jankFrames.push(buildJankFrame({ inputStart, animStart, traversals, drawStart, syncQueued, swapBuffers, completed, durationNs, deadlineNs }));
     }
     if (inputStart > 0 && animStart >= inputStart) inputs.push((animStart - inputStart) / 1e6);
     if (animStart > 0 && traversals >= animStart) anims.push((traversals - animStart) / 1e6);
@@ -462,21 +457,22 @@ export function parseGfxinfo(
     warnings.push('gfxinfo PROFILEDATA rows were missing, so layout, draw, input, and animation times were not collected');
   }
 
+  const reportedJanks = jankMatch ? Number(jankMatch[1]) : null;
   return {
     fps,
-    renderJanks: jankMatch ? Number(jankMatch[1]) : profileFrames > 0 ? slowFrames : null,
+    renderJanks: reportedJanks != null ? reportedJanks : profileFrames > 0 ? slowFrames : null,
     framesRendered,
     layoutMeasureMs: avg(layouts),
     drawTimeMs: avg(draws),
     inputEventsMs: avg(inputs),
     animationsMs: avg(anims),
     histogram: parseFrameHistogram(text),
-    jankFrames: jankFrames.slice(0, 40),
+    jankFrames: reportedJanks === 0 ? [] : jankFrames.slice(0, 40),
     warnings,
   };
 }
 
-function slowestFrameStage(times: {
+function buildJankFrame(times: {
   inputStart: number;
   animStart: number;
   traversals: number;
@@ -484,17 +480,48 @@ function slowestFrameStage(times: {
   syncQueued: number;
   swapBuffers: number;
   completed: number;
-}): JankFrame['stage'] {
+  durationNs: number;
+  deadlineNs: number;
+}): JankFrame {
   const delta = (later: number, earlier: number) => (earlier > 0 && later >= earlier ? later - earlier : 0);
+  const inputMs = round(delta(times.animStart, times.inputStart) / 1e6, 2);
+  const animationMs = round(delta(times.traversals, times.animStart) / 1e6, 2);
+  const layoutMs = round(delta(times.drawStart, times.traversals) / 1e6, 2);
+  const drawMs = round(delta(times.syncQueued, times.drawStart) / 1e6, 2);
+  const gpuMs = round(delta(times.completed, times.swapBuffers) / 1e6, 2);
   const ranked: Array<[JankFrame['stage'], number]> = [
-    ['input', delta(times.animStart, times.inputStart)],
-    ['animation', delta(times.traversals, times.animStart)],
-    ['layout', delta(times.drawStart, times.traversals)],
-    ['draw', delta(times.syncQueued, times.drawStart)],
-    ['gpu', delta(times.completed, times.swapBuffers)],
+    ['input', inputMs],
+    ['animation', animationMs],
+    ['layout', layoutMs],
+    ['draw', drawMs],
+    ['gpu', gpuMs],
   ];
   ranked.sort((left, right) => right[1] - left[1]);
-  return ranked[0][1] > 0 ? ranked[0][0] : 'unknown';
+  const stage = ranked[0][1] > 0 ? ranked[0][0] : 'unknown';
+  const frame: JankFrame = {
+    durationMs: round(times.durationNs / 1e6, 2),
+    deadlineMs: round(times.deadlineNs / 1e6, 2),
+    overByMs: round((times.durationNs - times.deadlineNs) / 1e6, 2),
+    stage,
+    inputMs,
+    animationMs,
+    layoutMs,
+    drawMs,
+    gpuMs,
+    cause: '',
+  };
+  frame.cause = jankFrameCause(frame);
+  return frame;
+}
+
+export function jankFrameCause(frame: JankFrame): string {
+  const timing = `Input ${frame.inputMs.toFixed(1)} ms, animation ${frame.animationMs.toFixed(1)} ms, layout ${frame.layoutMs.toFixed(1)} ms, draw ${frame.drawMs.toFixed(1)} ms, GPU ${frame.gpuMs.toFixed(1)} ms.`;
+  if (frame.stage === 'input') return `Input handling took ${frame.inputMs.toFixed(1)} ms before drawing started. Check touch listeners that run on the UI thread. ${timing}`;
+  if (frame.stage === 'animation') return `Animation work took ${frame.animationMs.toFixed(1)} ms on the UI thread. Check animators and transitions running during this frame. ${timing}`;
+  if (frame.stage === 'layout') return `Layout and measure took ${frame.layoutMs.toFixed(1)} ms on the UI thread. Check onMeasure, onLayout, and requestLayout during this frame. ${timing}`;
+  if (frame.stage === 'draw') return `Recording draw commands took ${frame.drawMs.toFixed(1)} ms. Check onDraw, custom drawables, and a large display list. ${timing}`;
+  if (frame.stage === 'gpu') return `GPU or buffer swap took ${frame.gpuMs.toFixed(1)} ms after the UI thread finished. Check overdraw, large bitmaps, and GPU work. ${timing}`;
+  return `This frame ran ${frame.overByMs.toFixed(1)} ms past the ${frame.deadlineMs.toFixed(1)} ms deadline. The profile row did not split that time across input, animation, layout, draw, or GPU.`;
 }
 
 export function parseBatteryCurrentMa(text: string): number | null {

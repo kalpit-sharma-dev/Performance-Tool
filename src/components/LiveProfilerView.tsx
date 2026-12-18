@@ -13,7 +13,8 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
-import type { DeviceInfo, JankFrame, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
+import { describeJankSample } from '../lib/collectors/androidEvents';
+import type { DeviceInfo, JankFrame, LogEntry, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
 import { DeviceConnectPanel } from './DeviceConnectPanel';
 
 interface LiveProfilerViewProps {
@@ -148,6 +149,25 @@ const JANK_STAGE_LABEL: Record<JankFrame['stage'], string> = {
 function pointX(index: number, count: number, padLeft: number, plotW: number): number {
   if (count <= 1) return padLeft + plotW / 2;
   return padLeft + (index / (count - 1)) * plotW;
+}
+
+function frameLogsNear(logs: LogEntry[], offsetMs: number, windowMs: number): LogEntry[] {
+  return logs
+    .filter((log) => {
+      if (Math.abs(log.offsetMs - offsetMs) > windowMs) return false;
+      return log.module === 'Frame' || /Skipped\s+\d+\s+frames|Davey!|Choreographer|OpenGLRenderer|HWUI|StrictMode/i.test(log.message);
+    })
+    .slice(0, 6);
+}
+
+function sampleContext(point: MetricPoint): string {
+  const parts: string[] = [];
+  if (point.appCpuPercent != null) parts.push(`App CPU ${point.appCpuPercent.toFixed(1)}%`);
+  if (point.appMemoryMb != null) parts.push(`Memory ${point.appMemoryMb.toFixed(1)} MB`);
+  if (point.threads != null) parts.push(`${point.threads} threads`);
+  if (point.viewCount != null) parts.push(`${point.viewCount} views`);
+  if (point.gcPauseMs != null && point.gcPauseMs > 0) parts.push(`GC ${point.gcPauseMs.toFixed(1)} ms`);
+  return parts.join(' · ');
 }
 
 export function LiveProfilerView({
@@ -900,49 +920,67 @@ export function LiveProfilerView({
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Janky frames ({jankSamples.length})</h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Red marks on the timeline are samples that missed the refresh deadline. A new capture lists each slow frame, how far it ran past the deadline, and the stage that took the most time.
+                  Each row is a sample that missed the refresh deadline. It names the slow frames, the stage that took the time, the gfxinfo reason counters, and Choreographer, Davey, or StrictMode lines saved beside that sample.
                 </p>
               </div>
             </div>
             {jankSamples.length === 0 ? (
               <p className="mt-3 text-xs text-slate-500">No janky frames in this session. FPS can still be empty until the app draws.</p>
             ) : (
-              <div className="mt-3 max-h-80 space-y-2 overflow-auto">
+              <div className="mt-3 max-h-[32rem] space-y-2 overflow-auto">
                 {jankSamples.map((point) => {
                   const frames = point.jankFrames ?? [];
-                  const slowest = frames[0];
+                  const hints = describeJankSample(point);
+                  const context = sampleContext(point);
+                  const logs = frameLogsNear(session.logs, point.offsetMs, Math.max(session.samplingIntervalMs, 1000));
                   return (
-                    <button
-                      key={`${point.timestamp}-${point.offsetMs}`}
-                      type="button"
-                      onClick={() => showJankSample(point)}
-                      className="block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:border-red-200 hover:bg-red-50"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-mono font-semibold tabular-nums text-slate-900">{formatOffsetTime(point.offsetMs)}</span>
-                        <span className="font-semibold text-red-700">{point.renderJanks ?? frames.length} janky</span>
-                      </div>
-                      <div className="mt-1 text-[11px] text-slate-600">
-                        {point.activeScreen || 'Unknown screen'}
-                        {point.fps == null ? '' : ` · ${point.fps.toFixed(1)} FPS`}
-                        {point.frameP95Ms == null ? '' : ` · P95 ${point.frameP95Ms.toFixed(1)} ms`}
-                        {slowest ? ` · slowest ${slowest.durationMs.toFixed(1)} ms (${JANK_STAGE_LABEL[slowest.stage]})` : ''}
-                      </div>
+                    <article key={`${point.timestamp}-${point.offsetMs}`} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                      <button type="button" onClick={() => showJankSample(point)} className="block w-full text-left">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-semibold tabular-nums text-slate-900">{formatOffsetTime(point.offsetMs)}</span>
+                          <span className="font-semibold text-red-700">{point.renderJanks ?? frames.length} janky</span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-600">
+                          {point.activeScreen || 'Unknown screen'}
+                          {point.fps == null ? '' : ` · ${point.fps.toFixed(1)} FPS`}
+                          {point.frameP95Ms == null ? '' : ` · P95 ${point.frameP95Ms.toFixed(1)} ms`}
+                          {context ? ` · ${context}` : ''}
+                        </div>
+                      </button>
+                      {hints.length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-[11px] text-slate-800">
+                          {hints.map((hint) => (
+                            <li key={hint}>{hint}</li>
+                          ))}
+                        </ul>
+                      ) : null}
                       {frames.length > 0 ? (
-                        <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] tabular-nums text-slate-700">
-                          {frames.slice(0, 5).map((frame, frameIndex) => (
-                            <li key={`${point.timestamp}-frame-${frameIndex}`}>
-                              {frame.durationMs.toFixed(1)} ms · {frame.overByMs.toFixed(1)} ms over {frame.deadlineMs.toFixed(1)} ms · {JANK_STAGE_LABEL[frame.stage]}
+                        <ul className="mt-2 space-y-1.5 text-[11px] text-slate-700">
+                          {frames.slice(0, 8).map((frame, frameIndex) => (
+                            <li key={`${point.timestamp}-frame-${frameIndex}`} className="rounded-md bg-white px-2 py-1.5">
+                              <div className="font-mono tabular-nums text-slate-900">
+                                Frame {frameIndex + 1} · {frame.durationMs.toFixed(1)} ms · {frame.overByMs.toFixed(1)} ms over {frame.deadlineMs.toFixed(1)} ms · {JANK_STAGE_LABEL[frame.stage]}
+                              </div>
+                              <p className="mt-0.5 text-slate-600">{frame.cause}</p>
                             </li>
                           ))}
-                          {frames.length > 5 ? <li>+ {frames.length - 5} more slow frames in this sample</li> : null}
+                          {frames.length > 8 ? <li className="text-slate-500">+ {frames.length - 8} more slow frames in this sample</li> : null}
                         </ul>
                       ) : (
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          This sample counted janky frames. The saved gfxinfo rows did not include each frame. A new capture stores the slow ones.
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          This sample counted janky frames. The saved gfxinfo rows did not include each frame. A new capture stores every frame that missed the deadline, with the stage that took the time.
                         </p>
                       )}
-                    </button>
+                      {logs.length > 0 ? (
+                        <ul className="mt-2 space-y-1 font-mono text-[11px] text-slate-700">
+                          {logs.map((log) => (
+                            <li key={log.id} className="break-words">{log.level} · {log.message}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-[11px] text-slate-500">No Choreographer, Davey, or StrictMode line was saved next to this sample.</p>
+                      )}
+                    </article>
                   );
                 })}
               </div>

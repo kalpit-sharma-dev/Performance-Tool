@@ -19,6 +19,8 @@ export interface FrameHistogram {
   slowUiThread: number | null;
   slowBitmapUploads: number | null;
   slowDrawCommands: number | null;
+  highInputLatency: number | null;
+  deadlineMissed: number | null;
 }
 
 export interface MeminfoObjects {
@@ -63,7 +65,62 @@ export function parseFrameHistogram(gfxinfo: string): FrameHistogram {
     slowUiThread: count('Number Slow UI thread'),
     slowBitmapUploads: count('Number Slow bitmap uploads'),
     slowDrawCommands: count('Number Slow issue draw commands'),
+    highInputLatency: count('Number High input latency'),
+    deadlineMissed: count('Number Frame deadline missed'),
   };
+}
+
+export interface FrameLogLine {
+  pid: number;
+  level: 'INFO' | 'WARN' | 'ERROR' | 'FATAL';
+  tag: string;
+  message: string;
+}
+
+/** Choreographer, Davey, HWUI, and StrictMode lines that name why a frame was late. */
+export function parseFrameLogs(text: string, pid: number | null): FrameLogLine[] {
+  const lines: FrameLogLine[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const match = raw.match(/^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+([VDIWEF])\s+([^:]+):\s*(.*)$/);
+    if (!match) continue;
+    const linePid = Number(match[1]);
+    const tag = match[3].trim();
+    const message = match[4].trim();
+    const aboutFrames = /^(Choreographer|OpenGLRenderer|HWUI|StrictMode)$/.test(tag) || /Skipped\s+\d+\s+frames|Davey!/i.test(message);
+    if (!aboutFrames || !message) continue;
+    if (pid != null && pid > 0 && linePid !== pid) continue;
+    const key = `${tag}:${message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const token = match[2];
+    const level = token === 'F' ? 'FATAL' : token === 'E' ? 'ERROR' : token === 'W' ? 'WARN' : 'INFO';
+    lines.push({ pid: linePid, level, tag, message });
+  }
+  return lines;
+}
+
+export function describeJankSample(point: {
+  missedVsync?: number | null;
+  highInputLatency?: number | null;
+  slowUiThread?: number | null;
+  slowBitmapUploads?: number | null;
+  slowDrawCommands?: number | null;
+  deadlineMissed?: number | null;
+  gcPauseMs?: number | null;
+}): string[] {
+  const notes: string[] = [];
+  const add = (count: number | null | undefined, text: string) => {
+    if (count != null && count > 0) notes.push(`${text}: ${count}.`);
+  };
+  add(point.missedVsync, 'Missed Vsync. The UI thread was still busy when the next frame was due');
+  add(point.highInputLatency, 'High input latency. Touch events waited before this frame handled them');
+  add(point.slowUiThread, 'Slow UI thread. Main-thread work ran past the frame budget');
+  add(point.slowBitmapUploads, 'Slow bitmap uploads. Decoding or uploading a bitmap blocked the frame');
+  add(point.slowDrawCommands, 'Slow draw commands. Sending the display list to the GPU ran long');
+  add(point.deadlineMissed, 'Frame deadline missed');
+  if (point.gcPauseMs != null && point.gcPauseMs > 0) notes.push(`GC paused the process for ${point.gcPauseMs.toFixed(1)} ms in this sample.`);
+  return notes;
 }
 
 export function parseMeminfoObjects(meminfo: string): MeminfoObjects {

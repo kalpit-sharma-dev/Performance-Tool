@@ -5,6 +5,7 @@ import {
   crashFromEvent,
   parseBatteryMah,
   parseDeviceEvents,
+  parseFrameLogs,
   ioRateKbPerSec,
   parseProcIo,
   parseRefreshHz,
@@ -636,9 +637,15 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
     ['-s', serial, 'logcat', '-d', '-t', '250', '-v', 'threadtime', 'OkHttp:D', 'okhttp.OkHttpClient:D', 'Volley:D', 'Cronet:D', 'HttpURLConnection:D', '*:S'],
     5000
   );
+  const frames = await execCommand(
+    adbBin(),
+    ['-s', serial, 'logcat', '-d', '-t', '160', '-v', 'threadtime', 'Choreographer:I', 'OpenGLRenderer:I', 'HWUI:I', 'StrictMode:D', '*:S'],
+    5000
+  );
   const chunks = [main, crash, events].filter((result) => !result.missing && String(result.stdout).trim());
   const httpText = !http.missing && http.code === 0 ? String(http.stdout) : '';
-  if (chunks.length === 0 && !httpText.trim()) {
+  const frameText = !frames.missing ? String(frames.stdout) : '';
+  if (chunks.length === 0 && !httpText.trim() && !frameText.trim()) {
     rememberWarnings(job, session, ['logcat could not be read'], offsetMs);
     return;
   }
@@ -651,6 +658,15 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
     if (job.seenLogs.has(message)) continue;
     job.seenLogs.add(message);
     if (level !== 'INFO') pushLog(session, level, 'logcat', message, offsetMs);
+  }
+  if (frameText.trim()) {
+    const appPid = session.application.pid > 0 ? session.application.pid : null;
+    for (const line of parseFrameLogs(frameText, appPid)) {
+      const message = `${line.tag}: ${line.message}`.slice(0, 500);
+      if (job.seenLogs.has(message)) continue;
+      job.seenLogs.add(message);
+      pushLog(session, line.level, 'Frame', message, offsetMs);
+    }
   }
   for (const event of parseDeviceEvents(text, job.packageName)) {
     if (job.seenLogs.has(event.dedupeKey)) continue;

@@ -99,6 +99,8 @@ export interface MetricPoint {
   slowUiThread?: number | null;
   slowBitmapUploads?: number | null;
   slowDrawCommands?: number | null;
+  highInputLatency?: number | null;
+  deadlineMissed?: number | null;
   framesRendered?: number | null;
   /** ActivityManager "Displayed" time for this sample's screen, when logcat reported one. */
   screenLoadMs?: number | null;
@@ -144,6 +146,13 @@ export interface JankFrame {
   deadlineMs: number;
   overByMs: number;
   stage: 'input' | 'animation' | 'layout' | 'draw' | 'gpu' | 'unknown';
+  inputMs: number;
+  animationMs: number;
+  layoutMs: number;
+  drawMs: number;
+  gpuMs: number;
+  /** What the measured stage times say a UI developer should look at. */
+  cause: string;
 }
 
 export interface DeviceComponentReading {

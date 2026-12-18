@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseProcIo, screensFromMetrics } from './androidEvents';
+import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseProcIo, screensFromMetrics } from './androidEvents';
 import { resolveAdb } from './hostTools';
 import type { MetricPoint } from '../types';
 
@@ -47,6 +47,27 @@ test('screen rows aggregate measured fps and leave load time empty until Display
   assert.equal(screens[0].screenName, 'LoginActivity');
   assert.equal(screens[0].avgFps, 60);
   assert.equal(screens[0].avgLoadMs, null);
+});
+
+test('frame logs keep this app Choreographer and Davey lines', () => {
+  const text = [
+    '12-18 13:45:01.123  4321  4321 I Choreographer: Skipped 36 frames!  The application may be doing too much work on its main thread.',
+    '12-18 13:45:01.200  4321  4321 W Choreographer: Davey! duration=712ms; Flags=0',
+    '12-18 13:45:01.300  9999  9999 I Choreographer: Skipped 4 frames!  The application may be doing too much work on its main thread.',
+    '12-18 13:45:01.400  4321  4400 D StrictMode: android.os.strictmode.DiskReadViolation',
+  ].join('\n');
+  const lines = parseFrameLogs(text, 4321);
+  assert.deepEqual(lines.map((line) => line.tag), ['Choreographer', 'Choreographer', 'StrictMode']);
+  assert.match(lines[0].message, /Skipped 36 frames/);
+  assert.equal(lines[1].level, 'WARN');
+  assert.equal(parseFrameLogs(text, null).length, 4);
+});
+
+test('jank sample notes name the gfxinfo counters and a GC pause', () => {
+  const notes = describeJankSample({ missedVsync: 2, slowUiThread: 0, slowBitmapUploads: 1, gcPauseMs: 4.5, deadlineMissed: null });
+  assert.match(notes[0], /Missed Vsync/);
+  assert.match(notes[1], /Slow bitmap uploads/);
+  assert.match(notes[2], /GC paused the process for 4.5 ms/);
 });
 
 test('adb resolves to the command name when no SDK directory is present', () => {

@@ -224,6 +224,12 @@ export function buildReplaySample(index: number): AndroidRawSample {
       '---PROFILEDATA---',
       profileRows(),
       '---PROFILEDATA---',
+      `Number Missed Vsync: ${expected.renderJanks}`,
+      `Number High input latency: 0`,
+      `Number Slow UI thread: ${expected.renderJanks}`,
+      `Number Slow bitmap uploads: 0`,
+      `Number Slow issue draw commands: 0`,
+      `Number Frame deadline missed: ${expected.renderJanks}`,
     ].join('\n'),
     battery: [
       'Current Battery Service state:',
