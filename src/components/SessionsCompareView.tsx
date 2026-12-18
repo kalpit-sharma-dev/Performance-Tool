@@ -7,17 +7,18 @@ interface SessionsCompareViewProps {
   sessions: SessionData[];
   activeSessionId: string;
   onSelectSession: (id: string) => void;
-  onDeleteSession: (id: string) => void;
+  onDeleteSessions: (ids: string[]) => void;
 }
 
 export function SessionsCompareView({
   sessions,
   activeSessionId,
   onSelectSession,
-  onDeleteSession,
+  onDeleteSessions,
 }: SessionsCompareViewProps) {
   const [baselineId, setBaselineId] = useState<string>(() => sessions[1]?.sessionId ?? sessions[0]?.sessionId ?? '');
   const [currentId, setCurrentId] = useState<string>(() => activeSessionId || sessions[0]?.sessionId || '');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!sessions.some((session) => session.sessionId === baselineId)) {
@@ -27,6 +28,11 @@ export function SessionsCompareView({
       setCurrentId(activeSessionId || sessions[0]?.sessionId || '');
     }
   }, [sessions, baselineId, currentId, activeSessionId]);
+
+  useEffect(() => {
+    const known = new Set(sessions.map((session) => session.sessionId));
+    setSelectedIds((current) => current.filter((id) => known.has(id)));
+  }, [sessions]);
 
   const baselineSession = sessions.find((s) => s.sessionId === baselineId) ?? sessions[0];
   const currentSession = sessions.find((s) => s.sessionId === currentId) ?? sessions[0];
@@ -45,15 +51,36 @@ export function SessionsCompareView({
 
       {/* Stored Sessions Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="border-b border-slate-100 pb-3">
-          <h2 className="text-sm font-semibold text-slate-900">Local Session Archive ({sessions.length})</h2>
-          <p className="text-xs text-slate-500">Persisted locally under MobilePerformanceTool/sessions/</p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Local Session Archive ({sessions.length})</h2>
+            <p className="text-xs text-slate-500">Persisted locally under MobilePerformanceTool/sessions/</p>
+          </div>
+          <button
+            type="button"
+            disabled={selectedIds.length === 0}
+            onClick={() => onDeleteSessions(selectedIds)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete selected ({selectedIds.length})
+          </button>
         </div>
 
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
+                <th className="py-2 pr-3 font-semibold">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all sessions"
+                    checked={sessions.length > 0 && selectedIds.length === sessions.length}
+                    onChange={() => {
+                      setSelectedIds((current) => (current.length === sessions.length ? [] : sessions.map((session) => session.sessionId)));
+                    }}
+                  />
+                </th>
                 <th className="py-2 pr-3 font-semibold">Session ID</th>
                 <th className="py-2 pr-3 font-semibold">Name / Workload</th>
                 <th className="py-2 pr-3 font-semibold">Device &amp; OS</th>
@@ -68,6 +95,18 @@ export function SessionsCompareView({
                 const isActive = sess.sessionId === activeSessionId;
                 return (
                   <tr key={sess.sessionId} className={isActive ? 'bg-blue-50/40' : 'hover:bg-slate-50'}>
+                    <td className="py-2.5 pr-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${sess.sessionId}`}
+                        checked={selectedIds.includes(sess.sessionId)}
+                        onChange={() => {
+                          setSelectedIds((current) =>
+                            current.includes(sess.sessionId) ? current.filter((id) => id !== sess.sessionId) : [...current, sess.sessionId]
+                          );
+                        }}
+                      />
+                    </td>
                     <td className="py-2.5 pr-3 font-mono font-semibold text-slate-900 whitespace-nowrap">{sess.sessionId}</td>
                     <td className="py-2.5 pr-3 text-slate-800">{sess.name}</td>
                     <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">
@@ -91,16 +130,14 @@ export function SessionsCompareView({
                             'Load Session'
                           )}
                         </button>
-                        {sessions.length > 1 && (
-                          <button
-                            type="button"
-                            aria-label={`Delete ${sess.sessionId}`}
-                            onClick={() => onDeleteSession(sess.sessionId)}
-                            className="text-slate-400 hover:text-red-600 p-1"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          aria-label={`Delete ${sess.sessionId}`}
+                          onClick={() => onDeleteSessions([sess.sessionId])}
+                          className="text-slate-400 hover:text-red-600 p-1"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </td>
                   </tr>

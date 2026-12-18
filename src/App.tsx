@@ -437,9 +437,13 @@ export default function App() {
     );
   };
 
-  const handleDeleteSession = async (id: string) => {
-    const target = sessionsRef.current.find((session) => session.sessionId === id);
-    if (target?.collector) {
+  const handleDeleteSessions = async (ids: string[]) => {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    const removingActive = unique.includes(activeSessionId);
+    for (const id of unique) {
+      const target = sessionsRef.current.find((session) => session.sessionId === id);
+      if (!target?.collector) continue;
       try {
         await fetch('/api/profile/stop', {
           method: 'POST',
@@ -449,20 +453,22 @@ export default function App() {
       } catch {
         // The delete still removes the saved files.
       }
-      if (activeSessionId === id) setIsStreaming(false);
     }
-    setSessions((prev) => {
-      const filtered = prev.filter((s) => s.sessionId !== id);
-      if (activeSessionId === id && filtered.length > 0) {
-        setActiveSessionId(filtered[0].sessionId);
-      }
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(filtered));
-      return filtered;
-    });
+    if (removingActive) setIsStreaming(false);
+    const remaining = sessionsRef.current.filter((session) => !unique.includes(session.sessionId));
+    if (removingActive) setActiveSessionId(remaining[0]?.sessionId ?? '');
+    setSessions(remaining);
     try {
-      await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(remaining));
     } catch {
-      // ignore offline
+      // ignore quota
+    }
+    for (const id of unique) {
+      try {
+        await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {
+        // ignore offline
+      }
     }
   };
 
@@ -946,7 +952,7 @@ export default function App() {
                     setIsStreaming(false);
                     setActiveSessionId(id);
                   }}
-                  onDeleteSession={handleDeleteSession}
+                  onDeleteSessions={(ids) => void handleDeleteSessions(ids)}
                 />
               )}
               {activeTab === 'reports' && (

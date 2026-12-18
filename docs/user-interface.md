@@ -88,7 +88,7 @@ Frame timing, screen load (N/A until a `Displayed` line), log lines for the pack
 
 ## Sessions & Compare
 
-Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start.
+Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start. Check any number of rows, or the header box, and **Delete selected** removes those sessions together. The row trash icon still deletes one.
 
 ## Reports & Export
 
