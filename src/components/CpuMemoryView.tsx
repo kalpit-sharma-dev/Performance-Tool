@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Camera, Cpu, HardDrive } from 'lucide-react';
 import { detectMemoryLeak, formatOffsetTime } from '../lib/analytics';
+import { coreBusyIdle, coreFreePercent } from '../lib/coreLoad';
 import type { MetricPoint, SessionData } from '../lib/types';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
@@ -206,22 +207,26 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 Per-core utilization was not collected for this session. Process CPU remains available from the samples that were recorded. A live Android profile fills these bars from /proc/stat deltas.
               </div>
             ) : (
-              measuredCores.map((load, idx) => (
-                <div key={idx} className="space-y-1">
-                  <div className="flex justify-between text-xs font-mono tabular-nums">
-                    <span className="text-slate-600">
-                      Core {idx}
-                    </span>
-                    <span className="font-semibold text-slate-900">{load}%</span>
+              <>
+                <p className="text-xs text-slate-600">
+                  {coreBusyIdle(measuredCores)?.busy ?? 0} busy · {coreBusyIdle(measuredCores)?.idle ?? 0} idle · {measuredCores.length} measured.
+                  A core is busy at 5% or more. Free is 100 minus the used percent on that core.
+                </p>
+                {measuredCores.map((load, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex justify-between text-xs font-mono tabular-nums">
+                      <span className="text-slate-600">Core {idx}</span>
+                      <span className="font-semibold text-slate-900">{load}% used · {coreFreePercent(load)}% free</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${load > 80 ? 'bg-red-600' : load > 55 ? 'bg-amber-500' : 'bg-blue-600'}`}
+                        style={{ width: `${load}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${load > 80 ? 'bg-red-600' : load > 55 ? 'bg-amber-500' : 'bg-blue-600'}`}
-                      style={{ width: `${load}%` }}
-                    />
-                  </div>
-                </div>
-              ))
+                ))}
+              </>
             )}
           </div>
 

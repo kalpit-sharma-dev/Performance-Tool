@@ -1,3 +1,4 @@
+import { coreBusyIdle } from './coreLoad';
 import type { DeviceComponentReading, MetricPoint, SessionData } from './types';
 
 export interface ChartSeries {
@@ -16,7 +17,7 @@ export interface DashboardPanel {
 export type DashboardId = 'cpu' | 'memory' | 'render' | 'power' | 'network' | 'os';
 
 export const DASHBOARD_ORDER: Array<{ id: DashboardId; label: string; summary: string }> = [
-  { id: 'cpu', label: 'CPU', summary: 'App CPU, device CPU, frequency, and thread count.' },
+  { id: 'cpu', label: 'CPU', summary: 'App CPU, device CPU, busy and idle cores, frequency, and thread count.' },
   { id: 'memory', label: 'Memory', summary: 'App memory, heap, resident RAM, and device memory.' },
   { id: 'render', label: 'Render', summary: 'Frame rate, jank, frame time, layout, draw, and GPU.' },
   { id: 'power', label: 'Power', summary: 'Battery level, temperature, current, voltage, energy, and thermal zones.' },
@@ -78,6 +79,15 @@ export function buildDashboard(id: DashboardId, session: SessionData): Dashboard
         title: 'Threads',
         unit: 'threads',
         series: [series(metrics, 'Threads', '#3B82F6', (point) => point.threads)],
+      },
+      {
+        title: 'Cores busy and idle',
+        unit: 'cores',
+        note: 'A core is busy when its measured utilization is at least 5%. Idle is every other measured core. Android reads /proc/stat. iPhone reads sysmon PerCPUUsage. Cores the tool did not report are left out.',
+        series: [
+          series(metrics, 'Busy', '#1D4ED8', (point) => coreBusyIdle(point.perCoreCpuPercent)?.busy ?? null),
+          series(metrics, 'Idle', '#94A3B8', (point) => coreBusyIdle(point.perCoreCpuPercent)?.idle ?? null),
+        ],
       },
     ];
   }

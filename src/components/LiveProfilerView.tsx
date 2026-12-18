@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
+import { coreBusyIdle, coreFreePercent, measuredCoreLoads } from '../lib/coreLoad';
 import { describeJankSample } from '../lib/collectors/androidEvents';
 import type { DeviceInfo, JankFrame, LogEntry, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
 import { DeviceConnectPanel } from './DeviceConnectPanel';
@@ -60,7 +61,9 @@ const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'marks', label: 'Marks', unit: '', group: 'Marks', color: '#7C3AED', maxScale: 1, info: 'Journey checkpoints and developer bookmarks' },
   { key: 'appCpuPercent', label: 'App CPU', unit: '%', group: 'CPU', color: '#2563EB', maxScale: 100, info: 'App CPU over the sample. 100% is one full core, so several cores can pass 100. Read from /proc/<pid>/stat for every process of the package.' },
   { key: 'deviceCpuPercent', label: 'Device CPU', unit: '%', group: 'CPU', color: '#0284C7', maxScale: 100, info: 'Whole device, 0–100, from /proc/stat. 100% means every core was busy, including time spent waiting on disk.' },
-  { key: 'hotCorePercent', label: 'Hottest core', unit: '%', group: 'CPU', color: '#0369A1', maxScale: 100, info: 'The busiest core in this sample, from /proc/stat.' },
+  { key: 'hotCorePercent', label: 'Hottest core', unit: '%', group: 'CPU', color: '#0369A1', maxScale: 100, info: 'The busiest core in this sample. Android reads /proc/stat. iPhone reads sysmon PerCPUUsage.' },
+  { key: 'busyCoreCount', label: 'Cores busy', unit: '', group: 'CPU', color: '#1D4ED8', maxScale: 8, info: 'Cores whose measured utilization is at least 5%. Android uses /proc/stat. iPhone uses sysmon PerCPUUsage.' },
+  { key: 'idleCoreCount', label: 'Cores idle', unit: '', group: 'CPU', color: '#94A3B8', maxScale: 8, info: 'Measured cores below 5% utilization. Free on each core is 100 minus that core’s used percent.' },
   { key: 'threads', label: 'Threads', unit: '', group: 'CPU', color: '#3B82F6', maxScale: 300, info: 'Tasks in /proc/<pid>/task for the app process' },
   { key: 'appMemoryMb', label: 'App Memory MB', unit: 'MB', group: 'Memory', color: '#B45309', maxScale: 1200, info: 'Android PSS, or iPhone physical footprint, in MB' },
   { key: 'residentMemoryMb', label: 'Resident RAM MB', unit: 'MB', group: 'Memory', color: '#C2410C', maxScale: 1200, info: 'Android TOTAL RSS, or iPhone resident memory from sysmon.' },
@@ -161,6 +164,8 @@ const DEFAULT_ENABLED: Record<MetricSeriesKey, boolean> = {
   batteryVoltageMv: false,
   devicePowerMw: true,
   hotCorePercent: false,
+  busyCoreCount: true,
+  idleCoreCount: true,
   missedVsync: false,
   slowUiThread: false,
   slowBitmapUploads: false,
@@ -238,6 +243,8 @@ function jankFacts(point: MetricPoint): Array<{ label: string; value: string }> 
     fact('Device CPU', num(point.deviceCpuPercent, 1, '%')),
     fact('CPU freq', num(point.cpuFreqMhz, 0, ' MHz')),
     fact('Cores', cores || null),
+    fact('Cores busy', coreBusyIdle(point.perCoreCpuPercent)?.busy.toString() ?? null),
+    fact('Cores idle', coreBusyIdle(point.perCoreCpuPercent)?.idle.toString() ?? null),
     fact('Resident', num(point.residentMemoryMb, 1, ' MB')),
     fact('Anonymous', num(point.anonMemoryMb, 1, ' MB')),
     fact('Compressed', num(point.compressedMemoryMb, 1, ' MB')),
@@ -358,6 +365,11 @@ export function LiveProfilerView({
 
   const getMetricValue = (p: MetricPoint, key: MetricSeriesKey): number | null => {
     if (key === 'marks') return null;
+    if (key === 'busyCoreCount' || key === 'idleCoreCount') {
+      const usage = coreBusyIdle(p.perCoreCpuPercent);
+      if (!usage) return null;
+      return key === 'busyCoreCount' ? usage.busy : usage.idle;
+    }
     const value = p[key];
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
   };
@@ -1083,6 +1095,26 @@ export function LiveProfilerView({
                         );
                       })}
                     </div>
+                    {measuredCoreLoads(activePoint.perCoreCpuPercent).length > 0 && (
+                      <div className="mt-3 border-t border-slate-200 pt-2">
+                        <div className="text-[11px] font-sans font-semibold text-slate-700">
+                          Cores {coreBusyIdle(activePoint.perCoreCpuPercent)?.busy ?? 0} busy · {coreBusyIdle(activePoint.perCoreCpuPercent)?.idle ?? 0} idle
+                          <span className="ml-2 font-normal text-slate-500">Busy means at least 5% used. Free is the rest of that core.</span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+                          {measuredCoreLoads(activePoint.perCoreCpuPercent).map((used, index) => (
+                            <div key={`live-core-${index}`} className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px]">
+                              <div className="font-mono font-semibold text-slate-800">Core {index}</div>
+                              <div className="font-mono text-slate-700">{used.toFixed(0)}% used</div>
+                              <div className="font-mono text-slate-500">{coreFreePercent(used).toFixed(0)}% free</div>
+                              <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-200">
+                                <div className="h-1.5 rounded bg-sky-700" style={{ width: `${Math.min(100, used)}%` }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

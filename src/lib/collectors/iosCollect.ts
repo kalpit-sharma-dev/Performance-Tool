@@ -23,6 +23,9 @@ export interface IosProcessSample {
 export interface IosSystemSample {
   deviceCpuPercent: number | null;
   deviceMemoryMb: number | null;
+  /** Per-core load, 0–100, from sysmon PerCPUUsage. Null when that array was absent. */
+  perCoreCpuPercent: number[] | null;
+  cpuCount: number | null;
 }
 
 export interface IosBatteryReading {
@@ -53,6 +56,14 @@ function jsonValues(text: string): unknown[] {
   const values: unknown[] = [];
   const trimmed = text.trim();
   if (!trimmed) return values;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      return Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      // Fall through when the tool mixed logs with JSON.
+    }
+  }
   const arrayStart = trimmed.indexOf('[');
   const arrayEnd = trimmed.lastIndexOf(']');
   if (arrayStart >= 0 && arrayEnd > arrayStart) {
@@ -158,6 +169,29 @@ export function matchAppProcess(processes: IosProcessSample[], identifiers: stri
   return ranked[0]?.process ?? null;
 }
 
+function clampCorePercent(value: number | null): number | null {
+  if (value == null || value < 0) return null;
+  return Number(Math.min(100, value).toFixed(1));
+}
+
+/** sysmon PerCPUUsage rows. A load of -1 is the tool's empty sentinel and is dropped. */
+export function parsePerCpuUsage(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null;
+  const loads: number[] = [];
+  for (const item of value) {
+    if (typeof item === 'number') {
+      const load = clampCorePercent(item);
+      if (load != null) loads.push(load);
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const load = clampCorePercent(finite((item as Record<string, unknown>).CPU_TotalLoad));
+      if (load != null) loads.push(load);
+    }
+  }
+  return loads.length > 0 ? loads : null;
+}
+
 export function parseSysmonSystem(text: string): IosSystemSample {
   const record: Record<string, unknown> = {};
   for (const value of jsonValues(text)) {
@@ -167,13 +201,31 @@ export function parseSysmonSystem(text: string): IosSystemSample {
     const match = line.match(/^\s*([A-Za-z0-9_.]+)\s*[:=]\s*(-?\d+(?:\.\d+)?)\s*$/);
     if (match) record[match[1]] = Number(match[2]);
   }
-  const cpu = finite(record.systemCPUUsage) ?? finite(record.CPUUsage) ?? finite(record.cpuUsage);
+  const perCoreCpuPercent = parsePerCpuUsage(record.PerCPUUsage ?? record.perCPUUsage);
+  const enabled = finite(record.EnabledCPUs) ?? finite(record.CPUCount);
+  const systemUsage = record.SystemCPUUsage ?? record.systemCPUUsage;
+  let cpu: number | null = null;
+  if (systemUsage && typeof systemUsage === 'object' && !Array.isArray(systemUsage)) {
+    const total = finite((systemUsage as Record<string, unknown>).CPU_TotalLoad);
+    if (total != null && total >= 0 && enabled != null && enabled > 0) {
+      cpu = Number(Math.min(100, total / enabled).toFixed(1));
+    }
+  }
+  if (cpu == null) {
+    const direct = finite(record.systemCPUUsage) ?? finite(record.CPUUsage) ?? finite(record.cpuUsage);
+    cpu = direct != null && direct >= 0 && direct <= 100 ? direct : null;
+  }
+  if (cpu == null && perCoreCpuPercent) {
+    cpu = Number((perCoreCpuPercent.reduce((sum, load) => sum + load, 0) / perCoreCpuPercent.length).toFixed(1));
+  }
   const memoryBytes = [record.physMemUsed, record.memoryUsedBytes, record.usedMemoryBytes]
     .map(finite)
     .find((value) => value != null && value >= 100_000_000) ?? null;
   return {
     deviceCpuPercent: cpu,
     deviceMemoryMb: memoryBytes == null ? null : Number((memoryBytes / (1024 * 1024)).toFixed(1)),
+    perCoreCpuPercent,
+    cpuCount: enabled != null && enabled > 0 ? enabled : perCoreCpuPercent?.length ?? null,
   };
 }
 

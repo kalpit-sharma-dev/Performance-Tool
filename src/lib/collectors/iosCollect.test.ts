@@ -57,9 +57,24 @@ test('system snapshot reads CPU and byte-sized memory only', () => {
   const small = parseSysmonSystem('physMemSize: 361582\nthreadCount: 1909');
   assert.equal(small.deviceCpuPercent, null);
   assert.equal(small.deviceMemoryMb, null);
+  assert.equal(small.perCoreCpuPercent, null);
   const measured = parseSysmonSystem('{"CPUUsage": 37.5, "physMemUsed": 2147483648}');
   assert.equal(measured.deviceCpuPercent, 37.5);
   assert.equal(measured.deviceMemoryMb, 2048);
+  const cores = parseSysmonSystem(JSON.stringify({
+    CPUCount: 6,
+    EnabledCPUs: 6,
+    SystemCPUUsage: { CPU_TotalLoad: 16.92, CPU_UserLoad: -1 },
+    PerCPUUsage: [
+      { CPU_TotalLoad: 6.9, CPU_UserLoad: -1 },
+      { CPU_TotalLoad: 0 },
+      { CPU_TotalLoad: -1 },
+      { CPU_TotalLoad: 8 },
+    ],
+  }));
+  assert.deepEqual(cores.perCoreCpuPercent, [6.9, 0, 8]);
+  assert.equal(cores.deviceCpuPercent, Number((16.92 / 6).toFixed(1)));
+  assert.equal(cores.cpuCount, 6);
 });
 
 test('fps text keeps the last reported frame rate, including zero', () => {

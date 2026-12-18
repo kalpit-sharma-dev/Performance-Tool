@@ -64,7 +64,7 @@ iPhone sessions sample battery, and process CPU, physical footprint, resident an
 
 ## CPU & Memory
 
-App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. App CPU is one core at a time (100% fills one core) and comes from `/proc/<pid>/stat`. Device CPU is the whole phone on a 0–100 scale and comes from `/proc/stat`. Per-core bars appear when `/proc/stat` produced a delta. Thread samples, app memory, heap, and the iPhone resident, anonymous, and compressed figures follow. Heap lines stay empty when the collector did not read them. The thread stack panel shows the latest debuggerd or stackshot frames. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
+App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. App CPU is one core at a time (100% fills one core) and comes from `/proc/<pid>/stat`. Device CPU is the whole phone on a 0–100 scale and comes from `/proc/stat`. Per-core bars appear when `/proc/stat` or an iPhone sysmon sample produced a load for each core. Each bar shows used percent and free percent. The count above the bars is how many measured cores are busy (at least 5%) and how many are idle. Live Monitor charts those two counts and lists every core under the sample readout. Thread samples, app memory, heap, and the iPhone resident, anonymous, and compressed figures follow. Heap lines stay empty when the collector did not read them. The thread stack panel shows the latest debuggerd or stackshot frames. The leak panel uses the same rules as Overview: growth has to stay elevated, and a per-minute slope is withheld when the window is shorter than 20 seconds.
 
 ## Battery & Network
 

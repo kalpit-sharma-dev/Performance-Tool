@@ -90,7 +90,7 @@ export function TimeSeriesChart({
           {note ? <p className="mt-0.5 text-[11px] text-slate-500">{note}</p> : null}
         </div>
         <p className="font-mono text-[11px] tabular-nums text-slate-500">
-          {independentScale
+          {independentScale || series.length > 1
             ? series
                 .map((item) => {
                   const values = item.values.filter((value): value is number => value != null && Number.isFinite(value));

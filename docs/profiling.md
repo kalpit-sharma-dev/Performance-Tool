@@ -57,7 +57,7 @@ What each sample stores when the command returned it:
 - App memory from `physFootprint`, plus resident, anonymous, compressed, private, shared, purgeable, wired, and virtual sizes when sysmon includes them
 - Thread stacks from a stackshot about every fifth sample
 - CPU, threads, footprint, and resident memory before the app is opened and again after launch
-- Device CPU from `sysmon system` when that snapshot includes `CPUUsage`
+- Device CPU from `sysmon system`. When the snapshot includes `SystemCPUUsage.CPU_TotalLoad` and `EnabledCPUs`, device CPU is that total divided by the enabled core count. `PerCPUUsage` fills one used and free percent per core
 - Display FPS from `developer dvt fps`. This is Core Animation for the screen. When device information also includes the refresh rate, jank is the frames below that refresh during the sample. Layout and draw times stay empty unless a graphics sample includes a frame time
 - Upload and download KB/s after two network samples for the matched process
 - Disk read and write totals from the process snapshot

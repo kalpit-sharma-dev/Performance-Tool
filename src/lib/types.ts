@@ -743,6 +743,8 @@ export type MetricSeriesKey =
   | 'batteryVoltageMv'
   | 'devicePowerMw'
   | 'hotCorePercent'
+  | 'busyCoreCount'
+  | 'idleCoreCount'
   | 'missedVsync'
   | 'slowUiThread'
   | 'slowBitmapUploads'

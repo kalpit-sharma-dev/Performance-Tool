@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { coreBusyIdle, coreFreePercent } from '../lib/coreLoad';
 import { DASHBOARD_ORDER, osFactRows, type DashboardId } from '../lib/dashboards';
 import type { SessionData } from '../lib/types';
 import { DashboardBoard } from './TimeSeriesChart';
@@ -22,13 +23,15 @@ export function OsFacts({ session }: { session: SessionData }) {
       </dl>
       {cores.length > 0 ? (
         <div className="mt-4">
-          <h3 className="text-xs font-semibold text-slate-800">Latest per-core CPU</h3>
+          <h3 className="text-xs font-semibold text-slate-800">
+            Latest per-core CPU · {coreBusyIdle(cores)?.busy ?? 0} busy · {coreBusyIdle(cores)?.idle ?? 0} idle
+          </h3>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {cores.map((value, index) => (
               <div key={`core-${index}`} className="text-xs">
                 <div className="flex items-center justify-between font-mono text-slate-600">
                   <span>Core {index}</span>
-                  <span>{value.toFixed(0)}%</span>
+                  <span>{value.toFixed(0)}% used · {coreFreePercent(value).toFixed(0)}% free</span>
                 </div>
                 <div className="mt-1 h-1.5 rounded bg-slate-200">
                   <div className="h-1.5 rounded bg-sky-600" style={{ width: `${Math.min(100, value)}%` }} />

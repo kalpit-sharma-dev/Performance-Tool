@@ -1261,6 +1261,8 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     appCpuPercent: app?.cpuPercent ?? null,
     deviceCpuPercent: system.deviceCpuPercent,
     threads: app?.threads ?? null,
+    perCoreCpuPercent: system.perCoreCpuPercent,
+    hotCorePercent: system.perCoreCpuPercent && system.perCoreCpuPercent.length > 0 ? Math.max(...system.perCoreCpuPercent) : null,
     appMemoryMb: app?.memoryMb ?? null,
     deviceMemoryMb: system.deviceMemoryMb,
     residentMemoryMb: app?.residentMb ?? null,
@@ -1332,10 +1334,12 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     job.prevWriteBytes = app.diskWriteBytes;
   }
   job.samplesTaken += 1;
+  if (system.cpuCount && system.cpuCount > 0) session.device.cpuCores = system.cpuCount;
   session.device.capabilities = {
     ...session.device.capabilities,
     appCpu: point.appCpuPercent == null ? session.device.capabilities.appCpu : 'available',
     deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
+    perCoreCpu: system.perCoreCpuPercent ? 'available' : session.device.capabilities.perCoreCpu,
     frameJank: renderJanks == null ? 'unavailable' : 'estimated',
     networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
     nativeHeap: point.anonMemoryMb == null && point.nativeMemoryMb == null ? session.device.capabilities.nativeHeap : 'available',
