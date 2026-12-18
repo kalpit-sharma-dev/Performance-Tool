@@ -11,6 +11,8 @@ import {
   appCpuPercentFromTicks,
   deviceCpuPercentFromProc,
   parseAppCpuTicks,
+  batteryPowerMw,
+  gpuPercentFromCounters,
   parseBattery,
   parseCpuinfo,
   parseCpuThreads,
@@ -18,7 +20,9 @@ import {
   parseGfxWindowMs,
   parseMeminfo,
   parseResumedScreen,
+  parseGpuSample,
   parseThreadCount,
+  parseUidIoStats,
   parseUidNetBytes,
   perCorePercent,
   splitMarkedSections,
@@ -231,6 +235,22 @@ bucket rxBytes=50 txBytes=10`,
   assert.equal(parsed.point.networkUploadKb, 20);
 });
 
+test('uid io, gpu sysfs, and battery power fill the gaps gfxinfo and proc io leave', () => {
+  assert.deepEqual(
+    parseUidIoStats('10234 10 20 1000 200 30 40 3000 400 1 2\n10235 1 1 9 9 1 1 9 9 1 1', 10234),
+    { readBytes: 4000, writeBytes: 600 }
+  );
+  assert.equal(parseUidIoStats('10234 1 2 3', 10234), null);
+  const pixel = parseGpuSample('PCT:37\n');
+  assert.equal(gpuPercentFromCounters(pixel, null, null), 37);
+  const adreno = parseGpuSample('BUSY:43 128\n');
+  assert.equal(gpuPercentFromCounters(adreno, null, null), 33.6);
+  const cumulative = parseGpuSample('BUSY:5000000000000 20000000000000\n');
+  assert.equal(gpuPercentFromCounters(cumulative, null, null), null);
+  assert.equal(gpuPercentFromCounters(cumulative, 4000000000000, 18000000000000), 50);
+  assert.equal(batteryPowerMw(-280, 4120), -1153.6);
+});
+
 test('per-core percentages come from /proc/stat deltas', () => {
   const prev = 'cpu0 1000 0 0 1000 0 0 0 0\ncpu1 1000 0 0 1000 0 0 0 0';
   const curr = 'cpu0 1040 0 0 1060 0 0 0 0\ncpu1 1010 0 0 1090 0 0 0 0';
@@ -287,6 +307,8 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
     assert.equal(parsed.point.batteryVoltageMv, 4120 - index * 8);
     assert.equal(parsed.point.signalDbm, -42 - index);
     assert.equal(parsed.point.gpuPercent, 18 + index * 4);
+    assert.equal(parsed.point.devicePowerMw, batteryPowerMw(parsed.point.batteryCurrentMa ?? null, parsed.point.batteryVoltageMv ?? null));
+    assert.equal(parsed.point.hotCorePercent, Math.max(...(parsed.point.perCoreCpuPercent ?? [])));
     assert.equal(parsed.point.cpuFreqMhz, Math.round((1_800_000 + index * 80_000 + 1_200_000 + index * 40_000) / 2 / 1000));
     assert.ok(parsed.components.some((row) => row.group === 'thermal' && row.name === 'cpu-0'));
     assert.ok(parsed.components.some((row) => row.group === 'sensor' && row.name.includes('Accelerometer')));

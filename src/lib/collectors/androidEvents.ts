@@ -151,6 +151,40 @@ export function parseRefreshHz(display: string): number | null {
   return Number.isFinite(hz) && hz > 0 ? hz : null;
 }
 
+/** ART `paused 1.2ms` or `paused 412us,123us` on a GC line. Total GC time is not the pause. */
+export function parseArtGc(text: string): { count: number; pauseMs: number } | null {
+  let count = 0;
+  let pauseMs = 0;
+  const tokenMs = (token: string): number | null => {
+    const match = token.trim().match(/^([\d.]+)\s*(us|ms|s)?$/i);
+    if (!match) return null;
+    const value = Number(match[1]);
+    if (!Number.isFinite(value) || value < 0) return null;
+    const unit = (match[2] ?? 'ms').toLowerCase();
+    if (unit === 'us') return value / 1000;
+    if (unit === 's') return value * 1000;
+    return value;
+  };
+  for (const line of text.split(/\n/)) {
+    if (!/\bGC\b/.test(line) || !/paused/i.test(line)) continue;
+    const chunk = line.match(/paused\s+(.+?)(?:\s+total\b|$)/i)?.[1];
+    if (!chunk) continue;
+    let linePause = 0;
+    let any = false;
+    for (const part of chunk.split(',')) {
+      const ms = tokenMs(part);
+      if (ms == null) continue;
+      any = true;
+      linePause += ms;
+    }
+    if (!any) continue;
+    count += 1;
+    pauseMs += linePause;
+  }
+  if (count === 0) return null;
+  return { count, pauseMs: Math.round(pauseMs * 100) / 100 };
+}
+
 export function parseProcIo(text: string): ProcIoSnapshot {
   const read = (label: string): number | null => {
     const match = text.match(new RegExp(`^${label}:\\s+(\\d+)`, 'm'));

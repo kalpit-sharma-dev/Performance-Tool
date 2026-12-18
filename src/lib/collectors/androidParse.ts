@@ -37,6 +37,19 @@ export interface AndroidRawSample {
   prevAppTicks?: Record<string, number> | null;
   /** Milliseconds since those ticks were read. */
   appElapsedMs?: number | null;
+  /** /proc/stat captured at the start of this sample, used when no earlier sample exists. */
+  spanProcStat?: string | null;
+  /** App `/proc/<pid>/stat` lines captured at the start of this sample. */
+  spanAppStat?: string | null;
+  /** Milliseconds between the start and end snapshots inside this sample. */
+  spanMs?: number | null;
+  uidIo?: string | null;
+  spanProcIo?: string | null;
+  spanUidIo?: string | null;
+  netRxStart?: number | null;
+  netTxStart?: number | null;
+  gpu?: string | null;
+  uid?: number | null;
 }
 
 export interface ParsedAndroidSample {
@@ -634,6 +647,84 @@ export function parseUidNetBytes(text: string, uid: number): { rx: number; tx: n
   return found ? { rx, tx } : null;
 }
 
+/** Signed device power. Negative means the battery is discharging. */
+export function batteryPowerMw(currentMa: number | null, voltageMv: number | null): number | null {
+  if (currentMa == null || voltageMv == null || voltageMv <= 0) return null;
+  if (!Number.isFinite(currentMa) || !Number.isFinite(voltageMv)) return null;
+  return round((currentMa * voltageMv) / 1000, 1);
+}
+
+/**
+ * `/proc/uid_io/stats` row for one uid. Read and write are storage bytes, foreground plus background.
+ * Chars are syscall bytes and are not included.
+ */
+export function parseUidIoStats(text: string, uid: number): { readBytes: number; writeBytes: number } | null {
+  if (!Number.isFinite(uid) || uid <= 0) return null;
+  for (const line of text.split(/\n/)) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 11) continue;
+    const lineUid = Number(fields[0].replace(/:$/, ''));
+    if (lineUid !== uid) continue;
+    const nums = fields.slice(1, 11).map(Number);
+    if (nums.some((value) => !Number.isFinite(value) || value < 0)) continue;
+    return { readBytes: nums[2] + nums[6], writeBytes: nums[3] + nums[7] };
+  }
+  return null;
+}
+
+/** GPU sysfs text: `PCT:` is already a percent, `BUSY:` and `LOAD:` may be a busy/total pair. */
+export function parseGpuSample(text: string): { instant: number | null; busy: number | null; total: number | null } {
+  let instant: number | null = null;
+  let busy: number | null = null;
+  let total: number | null = null;
+  const asPercent = (raw: string): number | null => {
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0 || value > 100) return null;
+    return value;
+  };
+  for (const line of text.split(/\n/)) {
+    const pct = line.match(/^PCT:\s*([\d.]+)/);
+    if (pct) {
+      const value = asPercent(pct[1]);
+      if (value != null) instant = value;
+      continue;
+    }
+    const load = line.match(/^LOAD:\s*([\d.]+)(?:\s+([\d.]+))?/);
+    if (load) {
+      if (load[2]) {
+        busy = Number(load[1]);
+        total = Number(load[2]);
+      } else {
+        const value = asPercent(load[1]);
+        if (value != null) instant = value;
+      }
+      continue;
+    }
+    const pair = line.match(/^BUSY:\s*([\d.]+)\s+([\d.]+)/);
+    if (pair) {
+      busy = Number(pair[1]);
+      total = Number(pair[2]);
+    }
+  }
+  return { instant, busy, total };
+}
+
+/** Instant percent, a short busy/total window, or a delta of cumulative counters. */
+export function gpuPercentFromCounters(
+  sample: { instant: number | null; busy: number | null; total: number | null },
+  prevBusy: number | null,
+  prevTotal: number | null
+): number | null {
+  if (sample.instant != null) return round(sample.instant, 1);
+  const { busy, total } = sample;
+  if (busy == null || total == null || total <= 0 || busy < 0) return null;
+  if (total <= 1_000_000_000 && busy <= total) return round(Math.min(100, (busy / total) * 100), 1);
+  if (prevBusy == null || prevTotal == null || total <= prevTotal || busy < prevBusy) return null;
+  const deltaTotal = total - prevTotal;
+  if (deltaTotal <= 0) return null;
+  return round(Math.max(0, Math.min(100, ((busy - prevBusy) / deltaTotal) * 100)), 1);
+}
+
 export function parseCpuFreqMhz(text: string): number | null {
   const khz = text
     .split(/\s+/)
@@ -921,6 +1012,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       signalDbm: parseSignalDbm(raw.wifi, raw.telephony, network.networkType),
       cpuFreqMhz: parseCpuFreqMhz(raw.cpuFreq ?? ''),
       gpuPercent: graphics.gpuPercent,
+      devicePowerMw: batteryPowerMw(battery.currentMa, battery.voltageMv),
+      hotCorePercent: perCore && perCore.length > 0 ? Math.max(...perCore) : null,
       activeScreen: screen.screen,
     },
     components: componentReadingsForSample({

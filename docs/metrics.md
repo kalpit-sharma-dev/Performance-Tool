@@ -28,7 +28,7 @@ A value is stored only when the device command or the app’s own post contained
 | App file I/O | `/proc/<pid>/io` read and write byte deltas, divided by the time since the previous sample. Empty when the phone denies that file | Not in the sample capture | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | Screenshot | `screencap` on demand | Not part of the replay | pymobiledevice3 screenshot on demand |
 | System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | pymobiledevice3 stackshot JSON on demand |
-| Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain | Same estimate | sysmon `powerScore` when the snapshot includes it |
+| Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain. Device power mW is current times voltage and is labeled separately | Same estimate | sysmon `powerScore` when the snapshot includes it |
 | Thermal zones | `dumpsys thermalservice` temperature entries, by component name | Same parser | Uncollected. iOS does not expose per-zone temperatures through these tools |
 | Sensors | `dumpsys sensorservice` active sensors, type, rated power, and the batch period the app requested | Not in the sample capture | Uncollected. Motion streams are not sampled as a live rate |
 | GPU frame time | `50th gpu percentile` in gfxinfo, or a graphics frame time when that line exists | Same parser | pymobiledevice3 graphics sample when it includes a frame time or utilization |
@@ -36,8 +36,10 @@ A value is stored only when the device command or the app’s own post contained
 | Battery current and voltage | `dumpsys battery` `current now` (microamps, stored as mA) and `voltage` | Same parser | libimobiledevice `InstantAmperage` and `Voltage` |
 | Signal strength | Wi-Fi `RSSI` while Wi-Fi is connected, otherwise cellular `rsrp` or `rssi` | Same parser | Uncollected. Syslog radio tokens name the generation, not dBm |
 | CPU frequency | Mean of `/sys/devices/system/cpu/cpuN/cpufreq/scaling_cur_freq` | Same parser | Uncollected |
-| GPU utilization | `GPU utilization` in gfxinfo, when that line exists | Same parser | pymobiledevice3 graphics sample when it includes utilization |
-| Disk rate | `/proc/<pid>/io` byte delta, KB/s after the first sample | Same parser | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
+| GPU utilization | `GPU utilization` in gfxinfo when that line exists. Otherwise the Pixel `utilization` node, Mali `utilisation`, Adreno `gpubusy` or `gpu_busy_percentage`, or a devfreq `load`. A denied sysfs read stays empty. GPU frame time is the separate `50th gpu percentile` | Same parser | pymobiledevice3 graphics sample when it includes utilization |
+| Disk rate | `/proc/<pid>/io` when it is readable, otherwise foreground plus background bytes from `/proc/uid_io/stats` for the app uid. The first sample uses a second read taken at the start of that sample | Same parser | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
+| GC pause | New `art` logcat lines that say `GC` and `paused`. The pause is summed. The total GC time is not used | Not in the sample capture | Uncollected |
+| Hottest core | Maximum of the per-core `/proc/stat` deltas | Same parser | Uncollected |
 
 ## Not collected through adb or libimobiledevice
 

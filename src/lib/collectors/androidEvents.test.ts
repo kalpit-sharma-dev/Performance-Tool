@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseFrameTimeHistogram, parseProcIo, screensFromMetrics } from './androidEvents';
+import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseArtGc, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseFrameTimeHistogram, parseProcIo, screensFromMetrics } from './androidEvents';
 import { resolveAdb } from './hostTools';
 import type { MetricPoint } from '../types';
 
@@ -21,6 +21,18 @@ test('Android display durations and ANR, crash, and startup lines are parsed fro
   assert.equal(events.find((event) => event.kind === 'startup')?.screen, 'LoginActivity');
   assert.match(events.find((event) => event.kind === 'anr')?.stack ?? '', /Input dispatching timed out/);
   assert.match(events.find((event) => event.kind === 'crash')?.title ?? '', /IllegalStateException/);
+});
+
+test('ART GC lines keep the pause and ignore the total GC time', () => {
+  const gc = parseArtGc(
+    [
+      '12-18 10:00:00.000  100  200 I art     : Background young concurrent mark compact GC freed 1MB, paused 1.2ms total 12.4ms',
+      '12-18 10:00:01.000  100  200 I art     : Background concurrent mark compact GC freed 2MB, paused 412us,123us total 23.4ms',
+      '12-18 10:00:02.000  100  200 I art     : something else paused 9ms',
+    ].join('\n')
+  );
+  assert.deepEqual(gc, { count: 2, pauseMs: 1.74 });
+  assert.equal(parseArtGc('no gc here'), null);
 });
 
 test('batterystats mAh and proc io bytes are read only from the dump text', () => {

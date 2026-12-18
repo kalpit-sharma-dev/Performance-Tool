@@ -4,6 +4,7 @@ import type { DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings 
 import {
   crashFromEvent,
   parseBatteryMah,
+  parseArtGc,
   parseDeviceEvents,
   parseFrameLogs,
   ioRateKbPerSec,
@@ -17,9 +18,13 @@ import { resolveAdb, resolveHostTool } from './hostTools';
 import {
   parseAndroidOsFacts,
   parseAdbDevices,
+  batteryPowerMw,
+  gpuPercentFromCounters,
   parseAndroidSample,
   parseAppCpuTicks,
+  parseGpuSample,
   parseThreadCount,
+  parseUidIoStats,
   parseUidNetBytes,
   parsePmPackageList,
   parseLauncherComponent,
@@ -72,6 +77,8 @@ interface ActiveJob {
   prevWriteBytes: number | null;
   prevReadOps: number | null;
   prevWriteOps: number | null;
+  prevGpuBusy?: number | null;
+  prevGpuTotal?: number | null;
   samplesTaken: number;
   warned: Set<string>;
   seenLogs: Set<string>;
@@ -473,15 +480,74 @@ function rememberWarnings(job: ActiveJob, session: SessionData, warnings: string
   }
 }
 
+function stampMs(text: string, label: string): number | null {
+  const raw = text.match(new RegExp(`${label}:(\\d+)`))?.[1];
+  if (!raw) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return null;
+  return raw.length <= 10 ? value * 1000 : value;
+}
+
+function netBytesIn(text: string, label: string, uid: number): { rx: number; tx: number } | null {
+  const net = text.match(new RegExp(`${label}:(\\d+):(\\d+)`));
+  if (net) return { rx: Number(net[1]), tx: Number(net[2]) };
+  return parseUidNetBytes(text, uid);
+}
+
+function ioCounters(
+  procText: string,
+  uidText: string,
+  uid: number,
+  source: 'proc' | 'uid' | null
+): { readBytes: number | null; writeBytes: number | null; source: 'proc' | 'uid' | 'none' } {
+  const proc = parseProcIo(procText);
+  const procOk = proc.readBytes != null || proc.writeBytes != null;
+  const uidIo = parseUidIoStats(uidText, uid);
+  if (source === 'proc' && procOk) return { readBytes: proc.readBytes, writeBytes: proc.writeBytes, source: 'proc' };
+  if (source === 'uid' && uidIo) return { readBytes: uidIo.readBytes, writeBytes: uidIo.writeBytes, source: 'uid' };
+  if (source == null && procOk) return { readBytes: proc.readBytes, writeBytes: proc.writeBytes, source: 'proc' };
+  if (source == null && uidIo) return { readBytes: uidIo.readBytes, writeBytes: uidIo.writeBytes, source: 'uid' };
+  return { readBytes: null, writeBytes: null, source: 'none' };
+}
+
+function procIoText(readBytes: number | null, writeBytes: number | null): string {
+  if (readBytes == null && writeBytes == null) return '';
+  return `read_bytes: ${readBytes ?? 0}\nwrite_bytes: ${writeBytes ?? 0}\n`;
+}
+
+function spanCommands(packageName: string): string[] {
+  return [
+    'echo ---SPAN0---',
+    'sp=""',
+    `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) if [ -z "$sp" ]; then sp=\${d#/proc/}; fi;; esac; done`,
+    't=$(date +%s%3N 2>/dev/null); echo "T0:${t:-$(date +%s)}"',
+    'su=$(awk \'/^Uid:/ { print $2; exit }\' /proc/$sp/status 2>/dev/null)',
+    'echo "UID:${su}"',
+    'echo ---CPU0---',
+    'cat /proc/stat',
+    'echo ---APP0---',
+    `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")";; esac; done`,
+    'echo ---IO0---',
+    'if [ -n "$sp" ]; then cat /proc/$sp/io 2>/dev/null; fi',
+    'echo ---UIDIO0---',
+    'if [ -n "$su" ] && [ -r /proc/uid_io/stats ]; then awk -v u="$su" \'$1==u { print }\' /proc/uid_io/stats; fi',
+    'echo ---NET0---',
+    'rx0=""; tx0=""',
+    'if [ -n "$su" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx0=$(awk -v u="$su" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx0=$(awk -v u="$su" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
+    'if [ -z "$rx0" ] && [ -n "$su" ] && [ -r "/proc/uid_stat/$su/tcp_rcv" ]; then rx0=$(cat /proc/uid_stat/$su/tcp_rcv); tx0=$(cat /proc/uid_stat/$su/tcp_snd); fi',
+    'if [ -z "$rx0" ] && [ -n "$su" ]; then dumpsys netstats | awk -v u="$su" \'$0 ~ ("uid=" u "([^0-9]|$)") && /rxBytes=|txBytes=/ { print }\' | head -n 40; fi',
+    'echo "NET0:${rx0}:${tx0}"',
+  ];
+}
+
 async function readAndroidSample(
   serial: string,
   packageName: string,
   intervalMs: number,
-  prev: { proc: string | null; rx: number | null; tx: number | null }
+  prev: { proc: string | null; rx: number | null; tx: number | null },
+  captureSpan = false
 ): Promise<AndroidRawSample> {
-  const blob = await adbShell(
-    serial,
-    [
+  const commands = [
       'echo ---CPUINFO---',
       'dumpsys cpuinfo',
       'echo ---MEMINFO---',
@@ -511,7 +577,8 @@ async function readAndroidSample(
       `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")"; if [ -z "$pid" ]; then pid=\${d#/proc/}; fi;; esac; done`,
       'echo "PID:${pid}"',
       'if [ -n "$pid" ]; then echo "THREADS:$(ls /proc/$pid/task 2>/dev/null | wc -l)"; fi',
-      `uid=$(dumpsys package ${packageName} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1)`,
+      'uid=$(awk \'/^Uid:/ { print $2; exit }\' /proc/$pid/status 2>/dev/null)',
+      `if [ -z "$uid" ]; then uid=$(dumpsys package ${packageName} | sed -n 's/.*userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); fi`,
       'echo "UID:${uid}"',
       'rx=""; tx=""',
       'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx=$(awk -v u="$uid" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx=$(awk -v u="$uid" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
@@ -522,13 +589,24 @@ async function readAndroidSample(
       'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
       'echo ---PROCIO---',
       'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
+      'echo ---UIDIO---',
+      'if [ -n "$uid" ] && [ -r /proc/uid_io/stats ]; then awk -v u="$uid" \'$1==u { print }\' /proc/uid_io/stats; fi',
+      'echo ---APP1---',
+      `for d in /proc/[0-9]*; do cmd=$(tr '\\000' ' ' < "$d/cmdline" 2>/dev/null); case "$cmd" in "${packageName}"|"${packageName} "*|"${packageName}:"*) echo "STAT:$(cat "$d/stat")";; esac; done`,
+      'echo ---CPU1---',
+      'cat /proc/stat',
+      't=$(date +%s%3N 2>/dev/null); echo "TCPU:${t:-$(date +%s)}"',
+      'echo ---GPU---',
+      'for f in /sys/devices/platform/*.mali/utilization /sys/devices/platform/*mali*/utilization /sys/class/misc/mali0/device/utilization /sys/class/misc/mali0/device/utilisation; do if [ -r "$f" ]; then echo "PCT:$(cat "$f")"; break; fi; done',
+      'if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then echo "PCT:$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage)"; fi',
+      'if [ -r /sys/class/kgsl/kgsl-3d0/gpubusy ]; then echo "BUSY:$(head -n 1 /sys/class/kgsl/kgsl-3d0/gpubusy)"; fi',
+      'for f in /sys/class/devfreq/*gpu*/load /sys/class/devfreq/*mali*/load /sys/class/devfreq/*kgsl*/load; do if [ -r "$f" ]; then echo "LOAD:$(cat "$f")"; break; fi; done',
       'echo ---SENSORS---',
       'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 200',
       'echo ---CPUFREQ---',
       'for c in /sys/devices/system/cpu/cpu[0-9]*; do if [ -r "$c/cpufreq/scaling_cur_freq" ]; then cat "$c/cpufreq/scaling_cur_freq"; fi; done',
-    ].join('\n'),
-    20000
-  );
+    ];
+  const blob = await adbShell(serial, [...(captureSpan ? spanCommands(packageName) : []), ...commands].join('\n'), 20000);
   const sections = splitMarkedSections(`\n${blob}`);
   const proc = sections.PROC ?? '';
   const pid = Number(proc.match(/PID:(\d+)/)?.[1] ?? '');
@@ -536,6 +614,10 @@ async function readAndroidSample(
   const net = proc.match(/NETBYTES:(\d+):(\d+)/);
   const uid = Number(proc.match(/UID:(\d+)/)?.[1] ?? '');
   const netstats = net ? null : parseUidNetBytes(proc, uid);
+  const startedAt = stampMs(sections.SPAN0 ?? '', 'T0');
+  const endedAt = stampMs(sections.CPU1 ?? '', 'TCPU');
+  const spanUid = Number((sections.SPAN0 ?? '').match(/UID:(\d+)/)?.[1] ?? uid);
+  const netStart = netBytesIn(sections.NET0 ?? '', 'NET0', spanUid);
   await execCommand(adbBin(), ['-s', serial, 'shell', 'dumpsys', 'gfxinfo', packageName, 'reset'], 4000);
 
   return {
@@ -549,9 +631,9 @@ async function readAndroidSample(
     battery: sections.BATTERY ?? '',
     activity: sections.ACTIVITY ?? '',
     thermal: sections.THERMAL ?? '',
-    procStat: sections.PROCSTAT ?? '',
+    procStat: sections.CPU1 || sections.PROCSTAT || '',
     prevProcStat: prev.proc,
-    appStat: proc,
+    appStat: sections.APP1 || proc,
     clkTck: Number(proc.match(/CLK:(\d+)/)?.[1] ?? 100),
     wifi: sections.WIFI ?? '',
     telephony: sections.TELEPHONY ?? '',
@@ -565,6 +647,16 @@ async function readAndroidSample(
     netTxBytes: net ? Number(net[2]) : netstats ? netstats.tx : null,
     prevNetRxBytes: prev.rx,
     prevNetTxBytes: prev.tx,
+    spanProcStat: sections.CPU0 ?? null,
+    spanAppStat: sections.APP0 ?? null,
+    spanMs: startedAt != null && endedAt != null && endedAt > startedAt ? endedAt - startedAt : null,
+    uidIo: sections.UIDIO ?? '',
+    spanProcIo: sections.IO0 ?? '',
+    spanUidIo: sections.UIDIO0 ?? '',
+    netRxStart: netStart?.rx ?? null,
+    netTxStart: netStart?.tx ?? null,
+    gpu: sections.GPU ?? '',
+    uid: Number.isFinite(uid) && uid > 0 ? uid : null,
   };
 }
 
@@ -572,14 +664,32 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   const serial = job.serial;
   if (!serial) throw new Error('Android profile is missing a device serial');
   const started = Date.now();
-  const raw = await readAndroidSample(serial, job.packageName, session.samplingIntervalMs, {
-    proc: job.prevProcStat,
-    rx: job.prevNetRx,
-    tx: job.prevNetTx,
-  });
+  const firstSample = job.prevAppSampleAt == null;
+  const raw = await readAndroidSample(
+    serial,
+    job.packageName,
+    session.samplingIntervalMs,
+    {
+      proc: job.prevProcStat,
+      rx: job.prevNetRx,
+      tx: job.prevNetTx,
+    },
+    firstSample
+  );
   const sampledAt = Date.now();
-  raw.prevAppTicks = job.prevAppTicks;
-  raw.appElapsedMs = job.prevAppSampleAt == null ? null : sampledAt - job.prevAppSampleAt;
+  if (firstSample && raw.spanProcStat) raw.prevProcStat = raw.spanProcStat;
+  if (firstSample && raw.spanAppStat) {
+    raw.prevAppTicks = parseAppCpuTicks(raw.spanAppStat);
+    raw.appElapsedMs = raw.spanMs ?? null;
+  } else {
+    raw.prevAppTicks = job.prevAppTicks;
+    raw.appElapsedMs = job.prevAppSampleAt == null ? null : sampledAt - job.prevAppSampleAt;
+  }
+  if (firstSample && raw.netRxStart != null && raw.netTxStart != null) {
+    raw.prevNetRxBytes = raw.netRxStart;
+    raw.prevNetTxBytes = raw.netTxStart;
+    if (raw.appElapsedMs == null) raw.appElapsedMs = raw.spanMs ?? null;
+  }
   const parsed = parseAndroidSample(raw);
   const ticks = parseAppCpuTicks(raw.appStat ?? '');
   if (Object.keys(ticks).length > 0) {
@@ -602,7 +712,22 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   if (parsed.pid && session.application.pid !== parsed.pid) session.application.pid = parsed.pid;
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
-  applyProcIo(job, session, raw.procIo ?? '', raw.appElapsedMs);
+  const gpu = parseGpuSample(raw.gpu ?? '');
+  const measuredGpu = gpuPercentFromCounters(gpu, job.prevGpuBusy ?? null, job.prevGpuTotal ?? null);
+  if (measuredGpu != null && point.gpuPercent == null) point.gpuPercent = measuredGpu;
+  if (gpu.busy != null && gpu.total != null && gpu.total > 1_000_000_000) {
+    job.prevGpuBusy = gpu.busy;
+    job.prevGpuTotal = gpu.total;
+  }
+  const uid = raw.uid ?? 0;
+  const endIo = ioCounters(raw.procIo ?? '', raw.uidIo ?? '', uid, null);
+  const startIo = ioCounters(raw.spanProcIo ?? '', raw.spanUidIo ?? '', uid, endIo.source === 'none' ? null : endIo.source);
+  const hadIo = job.prevReadBytes != null || job.prevWriteBytes != null;
+  if (!hadIo && (startIo.readBytes != null || startIo.writeBytes != null)) {
+    job.prevReadBytes = startIo.readBytes;
+    job.prevWriteBytes = startIo.writeBytes;
+  }
+  applyProcIo(job, session, procIoText(endIo.readBytes, endIo.writeBytes), hadIo ? raw.appElapsedMs : raw.spanMs ?? raw.appElapsedMs);
   if (job.samplesTaken % 5 === 0) {
     const mah = await readAppBatteryMah(serial, job.packageName);
     if (mah != null) point.appBatteryMah = mah;
@@ -667,10 +792,12 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
     ['-s', serial, 'logcat', '-d', '-t', '160', '-v', 'threadtime', 'Choreographer:I', 'OpenGLRenderer:I', 'HWUI:I', 'StrictMode:D', '*:S'],
     5000
   );
+  const gcLog = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '80', '-v', 'threadtime', 'art:I', '*:S'], 5000);
   const chunks = [main, crash, events].filter((result) => !result.missing && String(result.stdout).trim());
   const httpText = !http.missing && http.code === 0 ? String(http.stdout) : '';
   const frameText = !frames.missing ? String(frames.stdout) : '';
-  if (chunks.length === 0 && !httpText.trim() && !frameText.trim()) {
+  const gcText = !gcLog.missing && gcLog.code === 0 ? String(gcLog.stdout) : '';
+  if (chunks.length === 0 && !httpText.trim() && !frameText.trim() && !gcText.trim()) {
     rememberWarnings(job, session, ['logcat could not be read'], offsetMs);
     return;
   }
@@ -683,6 +810,21 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
     if (job.seenLogs.has(message)) continue;
     job.seenLogs.add(message);
     if (level !== 'INFO') pushLog(session, level, 'logcat', message, offsetMs);
+  }
+  if (gcText.trim()) {
+    const fresh: string[] = [];
+    for (const line of gcText.split(/\n/)) {
+      if (!/\bGC\b/.test(line) || !/paused/i.test(line)) continue;
+      if (job.seenLogs.has(line)) continue;
+      job.seenLogs.add(line);
+      fresh.push(line);
+    }
+    const gc = parseArtGc(fresh.join('\n'));
+    const latestGc = session.metrics.at(-1);
+    if (gc && latestGc) {
+      latestGc.gcCount = gc.count;
+      latestGc.gcPauseMs = gc.pauseMs;
+    }
   }
   if (frameText.trim()) {
     const appPid = session.application.pid > 0 ? session.application.pid : null;
@@ -935,6 +1077,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     if (counters.txBytes != null) job.prevNetTx = counters.txBytes;
   }
 
+  const graphics = parseGraphicsCounters(graphicsText);
   const point: MetricPoint = {
     timestamp: new Date().toISOString(),
     offsetMs,
@@ -967,7 +1110,9 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     networkSpeedMbps: null,
     batteryCurrentMa: battery.currentMa,
     batteryVoltageMv: battery.voltageMv,
-    gpuPercent: parseGraphicsCounters(graphicsText).gpuPercent,
+    devicePowerMw: batteryPowerMw(battery.currentMa, battery.voltageMv),
+    gpuPercent: graphics.gpuPercent,
+    gpuFrameMs: graphics.frameTimeMs,
     diskReadKb: null,
     diskWriteKb: null,
     activeScreen: session.metrics.at(-1)?.activeScreen || session.application.appName || job.packageName,

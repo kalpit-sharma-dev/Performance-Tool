@@ -130,8 +130,12 @@ export interface MetricPoint {
   signalDbm?: number | null;
   /** Mean of the CPU frequencies the kernel reported, in MHz. */
   cpuFreqMhz?: number | null;
-  /** GPU utilization percent, when gfxinfo or a graphics sample included it. */
+  /** GPU utilization percent, when gfxinfo, graphics, or the GPU sysfs node included it. */
   gpuPercent?: number | null;
+  /** Device power in milliwatts. Negative means the battery is discharging. currentMa * voltageMv / 1000. */
+  devicePowerMw?: number | null;
+  /** Busiest core in this sample, 0–100, from /proc/stat. */
+  hotCorePercent?: number | null;
   /** App file read rate for this sample, KB/s. */
   diskReadKb?: number | null;
   /** App file write rate for this sample, KB/s. */
@@ -675,7 +679,22 @@ export type MetricSeriesKey =
   | 'batteryCurrentMa'
   | 'frameP95Ms'
   | 'gpuPercent'
+  | 'gpuFrameMs'
   | 'cpuFreqMhz'
   | 'signalDbm'
   | 'diskReadKb'
-  | 'diskWriteKb';
+  | 'diskWriteKb'
+  | 'heapUsedMb'
+  | 'heapAllocatedMb'
+  | 'gcPauseMs'
+  | 'frameP50Ms'
+  | 'frameP90Ms'
+  | 'frameP99Ms'
+  | 'viewCount'
+  | 'activityCount'
+  | 'batteryVoltageMv'
+  | 'devicePowerMw'
+  | 'hotCorePercent'
+  | 'missedVsync'
+  | 'slowUiThread'
+  | 'slowBitmapUploads';
