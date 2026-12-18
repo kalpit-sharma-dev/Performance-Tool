@@ -36,6 +36,7 @@ import {
   parseSysmonProcesses,
   parseSysmonSystem,
 } from './iosCollect';
+import { componentReadingsForSample, framesBelowRefresh, parseDisplayRefreshHz, parseGraphicsCounters, parseIosRadioText, stampComponents } from './deviceComponents';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
 import { buildReplaySample, REPLAY_FRAME_COUNT, REPLAY_PACKAGE } from './replayCapture';
 
@@ -65,6 +66,7 @@ interface ActiveJob {
   warned: Set<string>;
   seenLogs: Set<string>;
   iosProcessName: string | null;
+  iosRefreshHz: number | null;
   timer: ReturnType<typeof setInterval> | null;
 }
 
@@ -458,6 +460,8 @@ async function readAndroidSample(
       'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
       'echo ---PROCIO---',
       'if [ -n "$pid" ]; then cat /proc/$pid/io 2>/dev/null; fi',
+      'echo ---SENSORS---',
+      'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 200',
     ].join('\n')
   );
   const sections = splitMarkedSections(`\n${blob}`);
@@ -486,6 +490,7 @@ async function readAndroidSample(
     pid: Number.isFinite(pid) && pid > 0 ? pid : null,
     refreshHz: parseRefreshHz(sections.DISPLAY ?? '') ?? undefined,
     procIo: sections.PROCIO ?? '',
+    sensors: sections.SENSORS ?? '',
     netRxBytes: net ? Number(net[1]) : null,
     netTxBytes: net ? Number(net[2]) : null,
     prevNetRxBytes: prev.rx,
@@ -515,6 +520,7 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   const point = { ...parsed.point, timestamp: new Date().toISOString(), offsetMs };
   session.metrics.push(point);
   if (session.metrics.length > 3600) session.metrics.splice(0, session.metrics.length - 3600);
+  session.componentReadings = [...(session.componentReadings ?? []), ...stampComponents(parsed.components, offsetMs)].slice(-800);
   if (parsed.pid && session.application.pid !== parsed.pid) session.application.pid = parsed.pid;
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
@@ -660,6 +666,7 @@ async function appendReplaySample(job: ActiveJob, session: SessionData): Promise
   }
   const point = { ...parsed.point, timestamp: new Date().toISOString(), offsetMs };
   session.metrics.push(point);
+  session.componentReadings = [...(session.componentReadings ?? []), ...stampComponents(parsed.components, offsetMs)].slice(-800);
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
   noteScreen(session, parsed.screen, offsetMs);
@@ -798,6 +805,19 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
   if (fpsDump && !fpsDump.missing && fps == null && fpsDump.code !== 0) {
     warnings.push(toolFailure(fpsDump, 'Core Animation FPS was not returned.'));
   }
+  if (job.iosRefreshHz == null && !sysmon.missing) {
+    const info = await runPymobiledevice(['developer', 'dvt', 'device-information', '--udid', serial], 8000);
+    job.iosRefreshHz = parseDisplayRefreshHz(info.stdout) ?? -1;
+  }
+  let graphicsText = '';
+  if (!sysmon.missing && job.samplesTaken % 5 === 0) {
+    const graphics = await runPymobiledevice(['developer', 'dvt', 'graphics', '--udid', serial], 1500);
+    graphicsText = graphics.stdout;
+  }
+  const renderJanks = framesBelowRefresh(fps, job.iosRefreshHz);
+  if (renderJanks != null) {
+    warnings.push('iPhone jank is the frames below the display refresh during that FPS sample. Core Animation does not report per-frame deadlines.');
+  }
 
   let uploadKb: number | null = null;
   let downloadKb: number | null = null;
@@ -825,7 +845,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     gcCount: null,
     gcPauseMs: null,
     fps,
-    renderJanks: null,
+    renderJanks,
     layoutMeasureMs: null,
     drawTimeMs: null,
     inputEventsMs: null,
@@ -837,7 +857,8 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     batteryTempC: battery.tempC,
     thermalState: null,
     chargingState: battery.chargingState,
-    networkType: null,
+    networkType: null as ReturnType<typeof parseIosRadioText>['networkType'],
+    radioTechnology: null as string | null,
     networkSpeedMbps: null,
     activeScreen: session.metrics.at(-1)?.activeScreen || session.application.appName || job.packageName,
   };
@@ -863,7 +884,7 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
     ...session.device.capabilities,
     appCpu: point.appCpuPercent == null ? session.device.capabilities.appCpu : 'available',
     deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
-    frameJank: 'unavailable',
+    frameJank: renderJanks == null ? 'unavailable' : 'estimated',
     networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
     batteryDrainApp: 'unavailable',
   };
@@ -877,13 +898,25 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
   }
   if (session.collector) session.collector.lastSampleDurationMs = Date.now() - started;
   rememberWarnings(job, session, warnings, offsetMs);
-  await appendIosSyslog(job, session, serial, offsetMs);
+  const radio = await appendIosSyslog(job, session, serial, offsetMs);
+  if (radio.networkType) {
+    point.networkType = radio.networkType;
+    point.radioTechnology = radio.radioTechnology;
+  }
+  session.componentReadings = [
+    ...(session.componentReadings ?? []),
+    ...stampComponents(
+      componentReadingsForSample({ thermal: '', sensors: '', gfxinfo: '', graphicsText, radio }),
+      offsetMs
+    ),
+  ].slice(-800);
 }
 
-async function appendIosSyslog(job: ActiveJob, session: SessionData, serial: string, offsetMs: number): Promise<void> {
+async function appendIosSyslog(job: ActiveJob, session: SessionData, serial: string, offsetMs: number) {
   const syslog = await execCommand(resolveHostTool('idevicesyslog'), ['-u', serial], 1500);
   const text = String(syslog.stdout);
-  if (!text.trim()) return;
+  const radio = parseIosRadioText(text);
+  if (!text.trim()) return radio;
   const lines = text
     .split('\n')
     .map((line) => line.trim())
@@ -936,6 +969,7 @@ async function appendIosSyslog(job: ActiveJob, session: SessionData, serial: str
       ...session.crashes,
     ].slice(0, 40);
   }
+  return radio;
 }
 
 export async function listIosApps(serial: string): Promise<Array<{ packageName: string; versionName: string }>> {
@@ -1071,6 +1105,7 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     warned: new Set(),
     seenLogs: new Set(),
     iosProcessName: null,
+    iosRefreshHz: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -1133,6 +1168,7 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     warned: new Set(),
     seenLogs: new Set(),
     iosProcessName: null,
+    iosRefreshHz: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -1210,6 +1246,7 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
     warned: new Set(),
     seenLogs: new Set(),
     iosProcessName: null,
+    iosRefreshHz: null,
     timer: null,
   };
   await pauseOtherJobs(session.sessionId);
@@ -1262,6 +1299,7 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
       warned: new Set(),
       seenLogs: new Set(existing.logs.map((log) => log.message)),
       iosProcessName: null,
+      iosRefreshHz: null,
       timer: null,
     };
     jobs.set(sessionId, job);

@@ -1,5 +1,6 @@
-import type { MemoryComponentSlice, MetricPoint, NetworkType, ThermalState, ThreadCpuSample } from '../types';
+import type { DeviceComponentReading, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
 import { parseFrameHistogram, type FrameHistogram } from './androidEvents';
+import { classifyRadio, componentReadingsForSample } from './deviceComponents';
 
 type ChargingState = MetricPoint['chargingState'];
 
@@ -27,6 +28,7 @@ export interface AndroidRawSample {
   refreshHz?: number;
   procIo?: string;
   batteryStats?: string;
+  sensors?: string;
 }
 
 export interface ParsedAndroidSample {
@@ -37,6 +39,7 @@ export interface ParsedAndroidSample {
   screen: string;
   threadSamples: ThreadCpuSample[];
   memoryByComponent: MemoryComponentSlice[];
+  components: DeviceComponentReading[];
 }
 
 export interface RejectedAndroidSample {
@@ -373,6 +376,9 @@ export function parseGfxinfo(
   const anims: number[] = [];
   const layouts: number[] = [];
   const draws: number[] = [];
+  let profileFrames = 0;
+  let slowFrames = 0;
+  const deadlineNs = (1000 / Math.max(1, refreshHz)) * 1e6;
   const profile = text.split('---PROFILEDATA---')[1] ?? '';
   for (const line of profile.split(/\r?\n/)) {
     if (!/^\d/.test(line.trim())) continue;
@@ -386,6 +392,8 @@ export function parseGfxinfo(
     const syncQueued = cols[9];
     const completed = cols[13];
     if (intended <= 0 || completed <= intended) continue;
+    profileFrames += 1;
+    if (completed - intended > deadlineNs) slowFrames += 1;
     if (inputStart > 0 && animStart >= inputStart) inputs.push((animStart - inputStart) / 1e6);
     if (animStart > 0 && traversals >= animStart) anims.push((traversals - animStart) / 1e6);
     if (traversals > 0 && drawStart >= traversals) layouts.push((drawStart - traversals) / 1e6);
@@ -397,12 +405,9 @@ export function parseGfxinfo(
     warnings.push('gfxinfo PROFILEDATA rows were missing, so layout, draw, input, and animation times were not collected');
   }
 
-  const deadlineMs = 1000 / Math.max(1, refreshHz);
-  void deadlineMs;
-
   return {
     fps,
-    renderJanks: jankMatch ? Number(jankMatch[1]) : framesRendered === null ? null : 0,
+    renderJanks: jankMatch ? Number(jankMatch[1]) : profileFrames > 0 ? slowFrames : null,
     framesRendered,
     layoutMeasureMs: avg(layouts),
     drawTimeMs: avg(draws),
@@ -467,36 +472,8 @@ export function parseResumedScreen(activity: string, packageName: string): { scr
   return { screen, warnings };
 }
 
-export function parseNetwork(
-  wifi: string,
-  telephony: string
-): { networkType: NetworkType; networkSpeedMbps: number | null; warnings: string[] } {
-  const warnings: string[] = [];
-  const wifiConnected = /state:\s*CONNECTED\/CONNECTED/i.test(wifi) || /curState\s*=\s*CONNECTED/i.test(wifi);
-  const speedMatch = wifi.match(/Link speed:\s*([\d.]+)\s*Mbps/i) ?? wifi.match(/linkSpeed[=: ]+([\d.]+)/i);
-  if (wifiConnected) {
-    return {
-      networkType: 'Wi-Fi',
-      networkSpeedMbps: speedMatch ? round(Number(speedMatch[1]), 1) : null,
-      warnings: speedMatch ? [] : ['Wi-Fi is connected but link speed was not in dumpsys wifi'],
-    };
-  }
-
-  const dataState = telephony.match(/mDataConnectionState=(\d+)/);
-  const dataType = telephony.match(/(?:mDataNetworkType|getDataNetworkType)=(\d+)/);
-  const connected = dataState?.[1] === '2';
-  if (!connected) {
-    return { networkType: 'Offline', networkSpeedMbps: null, warnings: [] };
-  }
-  const code = dataType ? Number(dataType[1]) : null;
-  let networkType: NetworkType = '4G';
-  if (code === 20) networkType = '5G';
-  else if (code === 13) networkType = '4G';
-  else if (code === 3 || code === 8 || code === 9 || code === 10 || code === 15) networkType = '3G';
-  else {
-    warnings.push(`Cellular data is connected but network type code ${code ?? 'missing'} was not mapped; recorded as 4G`);
-  }
-  return { networkType, networkSpeedMbps: null, warnings };
+export function parseNetwork(wifi: string, telephony: string) {
+  return classifyRadio(wifi, telephony);
 }
 
 export function parseProcStat(text: string): Record<string, { busy: number; total: number }> {
@@ -611,9 +588,16 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       thermalState: thermal.state,
       chargingState: battery.chargingState,
       networkType: network.networkType,
+      radioTechnology: network.radioTechnology,
       networkSpeedMbps: network.networkSpeedMbps,
       activeScreen: screen.screen,
     },
+    components: componentReadingsForSample({
+      thermal: raw.thermal,
+      sensors: raw.sensors ?? '',
+      gfxinfo: raw.gfxinfo,
+      radio: network,
+    }),
   };
 }
 

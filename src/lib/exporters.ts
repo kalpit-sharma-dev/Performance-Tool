@@ -55,8 +55,8 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
   );
 
   const networkCsv = toCsv(
-    ['timestamp', 'offset_ms', 'network_type', 'speed_mbps', 'upload_kb', 'download_kb'],
-    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.networkType, m.networkSpeedMbps, m.networkUploadKb, m.networkDownloadKb])
+    ['timestamp', 'offset_ms', 'network_type', 'radio_technology', 'speed_mbps', 'upload_kb', 'download_kb'],
+    session.metrics.map((m) => [m.timestamp, m.offsetMs, m.networkType, m.radioTechnology ?? '', m.networkSpeedMbps, m.networkUploadKb, m.networkDownloadKb])
   );
 
   const apiCsv = toCsv(
@@ -123,6 +123,10 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
     'traces_journeys.csv': journeysCsv,
     'logs.csv': logsCsv,
     'errors.csv': errorsCsv,
+    'components.csv': toCsv(
+      ['offset_ms', 'group', 'name', 'value', 'unit', 'period_us', 'active', 'detail'],
+      (session.componentReadings ?? []).map((row) => [row.offsetMs, row.group, row.name, row.value, row.unit, row.periodUs, row.active, row.detail])
+    ),
   };
 }
 

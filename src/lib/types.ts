@@ -6,7 +6,7 @@ export type SessionStatus = 'running' | 'paused' | 'completed';
 
 export type ThermalState = 'nominal' | 'fair' | 'serious' | 'critical';
 
-export type NetworkType = 'Wi-Fi' | '5G' | '4G' | '3G' | 'Offline';
+export type NetworkType = 'Wi-Fi' | '6G' | '5G' | '4G' | '3G' | '2G' | 'Offline';
 
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'FATAL';
 
@@ -111,8 +111,23 @@ export interface MetricPoint {
   thermalState: ThermalState | null;
   chargingState: 'charging' | 'discharging' | 'full' | null;
   networkType: NetworkType | null;
+  /** Raw radio name from the device, such as LTE, NR, EDGE, or Wi-Fi. */
+  radioTechnology?: string | null;
   networkSpeedMbps: number | null;
   activeScreen: string;
+}
+
+export interface DeviceComponentReading {
+  id: string;
+  offsetMs: number;
+  group: 'thermal' | 'sensor' | 'gpu' | 'radio' | 'render';
+  name: string;
+  value: number | null;
+  unit: string;
+  /** Sampling or batch period in microseconds, when the OS reported one. */
+  periodUs: number | null;
+  active: boolean | null;
+  detail: string;
 }
 
 export interface SdkMetricRecord {
@@ -567,6 +582,8 @@ export interface SessionData {
   storageSummary?: StorageSummary;
   dbQueries?: StorageDbQueryRecord[];
   hardwareInteractions?: HardwareInteractionRecord[];
+  /** Latest thermal, sensor, GPU, radio, and render timings read from the device. */
+  componentReadings?: DeviceComponentReading[];
   userJourneys?: JourneyStepRecord[];
   distributedTraces?: DistributedTraceSpan[];
   perfettoTrace?: PerfettoTraceData;

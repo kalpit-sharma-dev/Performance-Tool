@@ -509,6 +509,9 @@ async function startServer(): Promise<void> {
           body.userJourneys = mergeById(disk.userJourneys ?? [], body.userJourneys ?? []);
           body.distributedTraces = mergeBySpanId(disk.distributedTraces, body.distributedTraces);
           body.sdks = mergeById(disk.sdks ?? [], body.sdks ?? []);
+          if (isProfiling(body.sessionId) && (disk.componentReadings?.length ?? 0) > (body.componentReadings?.length ?? 0)) {
+            body.componentReadings = disk.componentReadings;
+          }
           if (isProfiling(body.sessionId)) {
             if (body.metrics.length < disk.metrics.length) body.metrics = disk.metrics;
             body.logs = mergeById(disk.logs, body.logs);

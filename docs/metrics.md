@@ -17,7 +17,7 @@ A value is stored only when the device command or the app’s own post contained
 | Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10 | Same parser | libimobiledevice battery domain. Temperature is centi-celsius when the value is in that range |
 | Thermal state | `dumpsys thermalservice` when it returns a status. Otherwise estimated from battery temperature, and the log says so | Same parser | Uncollected |
 | App battery mAh | `dumpsys batterystats <package>` about every fifth sample | Not in the sample capture | Uncollected |
-| Network type and link speed | `dumpsys wifi`, or cellular type from `dumpsys telephony.registry` | Same parser | Uncollected |
+| Network type and link speed | `dumpsys wifi`, or the cellular generation from `dumpsys telephony.registry` (2G, 3G, 4G, 5G, and 6G only when the radio name is 6G). An unknown code is left empty | Same parser | Baseband tokens in syslog, such as LTE, NR, EDGE, or WCDMA |
 | Upload and download | UID byte counters (`xt_qtaguid`, then `uid_stat`). A rate exists after two samples | Same parser | `network-statistics` byte counters for the process. A rate exists after two samples |
 | API call latency | Completed OkHttp, Volley, Cronet, and HttpURLConnection log lines, or `POST /api/ingest` | Not in the sample capture | Syslog lines that include a URL and a duration, or `POST /api/ingest` |
 | Foreground screen | Resumed activity | Recorded activity names | Uncollected |
@@ -29,6 +29,10 @@ A value is stored only when the device command or the app’s own post contained
 | Screenshot | `screencap` on demand | Not part of the replay | pymobiledevice3 screenshot on demand |
 | System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | pymobiledevice3 stackshot JSON on demand |
 | Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain | Same estimate | sysmon `powerScore` when the snapshot includes it |
+| Thermal zones | `dumpsys thermalservice` temperature entries, by component name | Same parser | Uncollected. iOS does not expose per-zone temperatures through these tools |
+| Sensors | `dumpsys sensorservice` active sensors, type, rated power, and the batch period the app requested | Not in the sample capture | Uncollected. Motion streams are not sampled as a live rate |
+| GPU frame time | `50th gpu percentile` in gfxinfo, or a graphics frame time when that line exists | Same parser | pymobiledevice3 graphics sample when it includes a frame time or utilization |
+| iPhone jank | Android `Janky frames`, or frames in PROFILEDATA that missed the refresh deadline | Same parser | Frames below the display refresh during the one-second Core Animation FPS sample, only when the refresh rate was also read |
 
 ## Not collected through adb or libimobiledevice
 

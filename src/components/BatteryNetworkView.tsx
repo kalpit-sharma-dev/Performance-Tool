@@ -2,6 +2,12 @@ import { BatteryCharging, Globe, Thermometer } from 'lucide-react';
 import { computePercentiles, formatOffsetTime } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
 
+function latestComponents(rows: NonNullable<SessionData['componentReadings']>) {
+  const byName = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) byName.set(`${row.group}:${row.name}`, row);
+  return [...byName.values()];
+}
+
 interface BatteryNetworkViewProps {
   session: SessionData;
 }
@@ -213,6 +219,45 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="border-b border-slate-100 pb-3">
+          <h2 className="text-sm font-semibold text-slate-900">Device components</h2>
+          <p className="text-xs text-slate-500">
+            Thermal zones, active sensors and their sample period, GPU frame time, and the radio generation reported by the phone. A hot zone or a very short sensor period next to jank is the component to inspect.
+          </p>
+        </div>
+        <div className="mt-3 overflow-x-auto">
+          {(session.componentReadings ?? []).length === 0 ? (
+            <p className="py-4 text-xs text-slate-500">No component readings yet. They appear after a device sample includes thermalservice, sensorservice, graphics, or the radio.</p>
+          ) : (
+            <table className="min-w-full text-left text-xs">
+              <thead className="text-slate-400">
+                <tr>
+                  <th className="py-2 pr-3 font-semibold">Component</th>
+                  <th className="py-2 pr-3 font-semibold">Group</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Value</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Period</th>
+                  <th className="py-2 pr-3 font-semibold">Active</th>
+                  <th className="py-2 font-semibold">Detail</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {latestComponents(session.componentReadings ?? []).map((row) => (
+                  <tr key={row.id}>
+                    <td className="py-2 pr-3 font-medium text-slate-800">{row.name}</td>
+                    <td className="py-2 pr-3 text-slate-500">{row.group}</td>
+                    <td className="py-2 pr-3 text-right font-mono tabular-nums text-slate-700">{row.value == null ? 'N/A' : `${row.value}${row.unit ? ` ${row.unit}` : ''}`}</td>
+                    <td className="py-2 pr-3 text-right font-mono tabular-nums text-slate-700">{row.periodUs == null ? 'N/A' : `${row.periodUs} µs`}</td>
+                    <td className="py-2 pr-3 text-slate-600">{row.active == null ? 'N/A' : row.active ? 'yes' : 'no'}</td>
+                    <td className="py-2 text-slate-500">{row.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 

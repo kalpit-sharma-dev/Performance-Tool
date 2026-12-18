@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from '../seedSessions';
 import {
   parseAdbDevices,
   parseAndroidSample,
+  parseGfxinfo,
   parseCpuinfo,
   parseCpuThreads,
   parseGetprop,
@@ -178,4 +179,20 @@ test('resuming one collector pauses the other running collector', async () => {
     await stopProfile(first.sessionId);
     await stopProfile(second.sessionId);
   }
+});
+
+test('a frame past the refresh deadline counts as jank when gfxinfo has no jank summary', () => {
+  const gfx = parseGfxinfo(
+    [
+      'Total frames rendered: 2',
+      'Stats since: 1000ms',
+      '---PROFILEDATA---',
+      '1,1000000,0,0,0,1000000,1000000,1000000,1000000,1000000,0,0,0,21000000',
+      '1,30000000,0,0,0,30000000,30000000,30000000,30000000,30000000,0,0,0,38000000',
+    ].join('\n'),
+    1000,
+    60
+  );
+  assert.equal(gfx.renderJanks, 1);
+  assert.equal(gfx.fps, 2);
 });

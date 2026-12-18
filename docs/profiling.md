@@ -54,7 +54,7 @@ What each sample stores when the command returned it:
 - App CPU from `sysmon process single` `cpuUsage`
 - App memory from `physFootprint`, converted from bytes
 - Device CPU from `sysmon system` when that snapshot includes `CPUUsage`
-- Display FPS from `developer dvt fps`. This is Core Animation for the screen, not a per-view frame time. Jank counts, layout time, and draw time stay empty
+- Display FPS from `developer dvt fps`. This is Core Animation for the screen. When device information also includes the refresh rate, jank is the frames below that refresh during the sample. Layout and draw times stay empty unless a graphics sample includes a frame time
 - Upload and download KB/s after two network samples for the matched process
 - Disk read and write totals from the process snapshot
 - `powerScore` in the energy field when sysmon included it

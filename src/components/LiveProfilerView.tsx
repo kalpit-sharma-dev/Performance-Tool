@@ -721,7 +721,7 @@ export function LiveProfilerView({
                         {hoverIdx !== null ? 'Cursor Sample' : 'Latest Sample'} · {formatOffsetTime(activePoint.offsetMs)}
                       </span>
                       <span className="font-mono text-slate-600 tabular-nums">
-                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType ?? 'UNAVAIL'} ({activePoint.networkSpeedMbps == null ? 'UNAVAIL' : `${activePoint.networkSpeedMbps} Mbps`}) · Thermal: {activePoint.thermalState ?? 'UNAVAIL'} ({activePoint.batteryTempC == null ? 'UNAVAIL' : `${activePoint.batteryTempC}°C`})
+                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType ?? 'UNAVAIL'}{activePoint.radioTechnology ? ` ${activePoint.radioTechnology}` : ''} ({activePoint.networkSpeedMbps == null ? 'UNAVAIL' : `${activePoint.networkSpeedMbps} Mbps`}) · Thermal: {activePoint.thermalState ?? 'UNAVAIL'} ({activePoint.batteryTempC == null ? 'UNAVAIL' : `${activePoint.batteryTempC}°C`}) · Jank: {activePoint.renderJanks ?? 'UNAVAIL'}
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 text-xs font-mono tabular-nums">
