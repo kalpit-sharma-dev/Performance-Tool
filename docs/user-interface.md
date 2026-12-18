@@ -47,8 +47,8 @@ This is where a capture starts.
 - **Start Live Capture** / **Resume Live** and pause
 - **Stop and Save**
 - Sampling: **Low (2s)**, **Standard (1s)**, **Deep (250ms)**. Deep mode cannot sample faster than `dumpsys` answers
-- **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings
-- Perfetto capture on an Android adb session. The `.pftrace` file is saved under the session `attachments/` folder
+- **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings. The PNG is shown on **UI, Logs & Crashes**. Other sessions get a refusal and no bookmark is stored
+- **System Trace (Perfetto)** on an Android adb session. The `.pftrace` is listed on **Perfetto Trace**. iPhone and replay sessions are refused, and no illustrated timeline is stored
 - Bookmark form: a label and an optional note, stored on the timeline
 - The chart plots the series you enable in the right-hand metric list. A gap is left where a sample did not include that field
 
@@ -70,19 +70,19 @@ System events (screen on or off, default-network changes, memory pressure) are l
 
 ## Database & Hardware
 
-Read and write byte deltas from `/proc/<pid>/io` on Android. Database size, cache hit ratio, and SQL statement rows stay empty unless the app posted them. The page says so.
+Read and write byte deltas from `/proc/<pid>/io` on Android. Database size, cache hit ratio, and SQL statement rows stay empty unless the app posted them to `/api/ingest`. The page says so. A posted row must include the engine, operation, target, and duration.
 
 ## Traces & Journeys
 
-User-journey steps and distributed spans that were stored on the session. A USB collector does not invent journeys.
+User-journey steps and distributed spans posted to `/api/ingest`. A USB collector does not invent journeys. Frontend and backend milliseconds stay N/A when the post omitted them.
 
 ## Perfetto Trace
 
-If the session has a stored timeline, the page shows the thread and frame tracks and can export Chrome trace JSON. If it does not, the page tells you to capture a trace from **Live Monitor** and open the `.pftrace` in the Perfetto UI. The page does not generate a fake timeline.
+Captured `.pftrace` files are listed with a download link. Open a file in the Perfetto UI. MPIDP does not parse the binary into slices and does not draw an illustrated timeline for a live session.
 
 ## UI, Logs & Crashes
 
-Frame timing, screen load (N/A until a `Displayed` line), log lines for the package, and ANR or fatal-exception records. Crash CPU and memory are filled only when a sample existed at that moment.
+Frame timing, screen load (N/A until a `Displayed` line), log lines for the package, ANR or fatal-exception records, and device screenshots captured during the session. Crash CPU and memory are filled only when a sample existed at that moment.
 
 ## Sessions & Compare
 

@@ -13,7 +13,8 @@ import {
   filterSessionsByRetention,
   sanitizeTelemetryText,
 } from './src/lib/analytics';
-import type { ApiTraceRecord, DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
+import type { ApiTraceRecord, DeviceInfo, LogEntry, MetricPoint, SessionAttachment, SessionData, TelemetrySettings } from './src/lib/types';
+import { postedDbQuery, postedHardware, postedJourney, postedSdk, postedSpan } from './src/lib/ingestRecords';
 import { sanitizeEndpoint } from './src/lib/collectors/httpCalls';
 import {
   attachProfileStore,
@@ -257,6 +258,25 @@ function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
   return [...merged.values()];
 }
 
+function mergeBySpanId<T extends { spanId: string }>(current: T[] | undefined, incoming: T[] | undefined): T[] {
+  const merged = new Map<string, T>();
+  for (const item of [...(current ?? []), ...(incoming ?? [])]) merged.set(item.spanId, item);
+  return [...merged.values()];
+}
+
+function rememberAttachment(session: SessionData, kind: SessionAttachment['kind'], file: string, bytes: number): SessionAttachment {
+  const attachment: SessionAttachment = {
+    id: `ATT_${Date.now()}`,
+    kind,
+    file: path.basename(file),
+    bytes,
+    capturedAt: new Date().toISOString(),
+  };
+  session.attachments = [...(session.attachments ?? []).filter((item) => item.file !== attachment.file), attachment].slice(-40);
+  writeSessionToDisk(session);
+  return attachment;
+}
+
 function readSettingsFromDisk(): TelemetrySettings {
   ensureStorageReady();
   try {
@@ -389,7 +409,11 @@ async function startServer(): Promise<void> {
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `screenshot_${Date.now()}.png`);
       fs.writeFileSync(file, png);
-      res.json({ ok: true, bytes: png.length, file: path.basename(file) });
+      const attachment = await withCollectorLock(session.sessionId, async () => {
+        const current = readSessionFile(session.sessionId) ?? session;
+        return rememberAttachment(current, 'screenshot', file, png.length);
+      });
+      res.json({ ok: true, bytes: png.length, file: path.basename(file), attachment });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Screenshot failed' });
     }
@@ -406,10 +430,29 @@ async function startServer(): Promise<void> {
       fs.mkdirSync(dir, { recursive: true });
       const dest = path.join(dir, `trace_${Date.now()}.pftrace`);
       const pulled = await captureAndroidTrace(session.collector.serial, dest);
-      res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest) });
+      const attachment = await withCollectorLock(session.sessionId, async () => {
+        const current = readSessionFile(session.sessionId) ?? session;
+        return rememberAttachment(current, 'perfetto', dest, pulled.bytes);
+      });
+      res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest), attachment });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Perfetto capture failed' });
     }
+  });
+
+  app.get('/api/sessions/:id/attachments/:file', (req, res) => {
+    const safeId = req.params.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const file = path.basename(req.params.file);
+    if (!/^[\w.-]+$/.test(file)) {
+      res.status(400).json({ error: 'Invalid file name' });
+      return;
+    }
+    const full = path.join(SESSIONS_DIR, safeId, 'attachments', file);
+    if (!fs.existsSync(full)) {
+      res.status(404).json({ error: 'Attachment not found' });
+      return;
+    }
+    res.sendFile(full);
   });
 
   app.get('/api/sessions/:id', (req, res) => {
@@ -434,9 +477,18 @@ async function startServer(): Promise<void> {
     if (!Array.isArray(body.marks)) body.marks = [];
     try {
       await withCollectorLock(body.sessionId, async () => {
-        if (isProfiling(body.sessionId)) {
-          const disk = readSessionFile(body.sessionId);
-          if (disk) {
+        const disk = readSessionFile(body.sessionId);
+        if (disk) {
+          body.attachments = mergeById(disk.attachments ?? [], body.attachments ?? []);
+          body.apis = mergeById(disk.apis ?? [], body.apis ?? []);
+          body.crashes = mergeById(disk.crashes ?? [], body.crashes ?? []);
+          body.systemEvents = mergeById(disk.systemEvents ?? [], body.systemEvents ?? []);
+          body.dbQueries = mergeById(disk.dbQueries ?? [], body.dbQueries ?? []);
+          body.hardwareInteractions = mergeById(disk.hardwareInteractions ?? [], body.hardwareInteractions ?? []);
+          body.userJourneys = mergeById(disk.userJourneys ?? [], body.userJourneys ?? []);
+          body.distributedTraces = mergeBySpanId(disk.distributedTraces, body.distributedTraces);
+          body.sdks = mergeById(disk.sdks ?? [], body.sdks ?? []);
+          if (isProfiling(body.sessionId)) {
             if (body.metrics.length < disk.metrics.length) body.metrics = disk.metrics;
             body.logs = mergeById(disk.logs, body.logs);
             body.marks = mergeById(disk.marks, body.marks);
@@ -444,6 +496,8 @@ async function startServer(): Promise<void> {
             body.status = disk.status;
             body.endTime = disk.endTime;
             body.collector = disk.collector ?? body.collector;
+            if ((disk.screens?.length ?? 0) > (body.screens?.length ?? 0)) body.screens = disk.screens;
+            body.storageSummary = disk.storageSummary ?? body.storageSummary;
           }
         }
         writeSessionToDisk(body);
@@ -527,6 +581,11 @@ async function startServer(): Promise<void> {
       metric?: Partial<MetricPoint>;
       log?: Partial<LogEntry>;
       api?: Partial<ApiTraceRecord>;
+      dbQuery?: Record<string, unknown>;
+      journey?: Record<string, unknown>;
+      sdk?: Record<string, unknown>;
+      hardware?: Record<string, unknown>;
+      span?: Record<string, unknown>;
     };
 
     if (!payload.sessionId || typeof payload.sessionId !== 'string') {
@@ -642,6 +701,33 @@ async function startServer(): Promise<void> {
           networkType: payload.api.networkType ?? last?.networkType ?? null,
         });
         target.apis = target.apis.slice(-400);
+      }
+
+      const offsetMs = target.metrics[target.metrics.length - 1]?.offsetMs ?? 0;
+      if (payload.dbQuery) {
+        const record = postedDbQuery(payload.dbQuery, offsetMs);
+        if (typeof record === 'string') return { ok: false as const, code: 400, error: record };
+        target.dbQueries = [...(target.dbQueries ?? []), record].slice(-200);
+      }
+      if (payload.journey) {
+        const record = postedJourney(payload.journey, offsetMs);
+        if (typeof record === 'string') return { ok: false as const, code: 400, error: record };
+        target.userJourneys = [...(target.userJourneys ?? []), record].slice(-200);
+      }
+      if (payload.sdk) {
+        const record = postedSdk(payload.sdk);
+        if (typeof record === 'string') return { ok: false as const, code: 400, error: record };
+        target.sdks = [...target.sdks.filter((item) => item.sdkName !== record.sdkName), record].slice(-40);
+      }
+      if (payload.hardware) {
+        const record = postedHardware(payload.hardware, offsetMs);
+        if (typeof record === 'string') return { ok: false as const, code: 400, error: record };
+        target.hardwareInteractions = [...(target.hardwareInteractions ?? []), record].slice(-200);
+      }
+      if (payload.span) {
+        const record = postedSpan(payload.span);
+        if (typeof record === 'string') return { ok: false as const, code: 400, error: record };
+        target.distributedTraces = [...(target.distributedTraces ?? []), record].slice(-200);
       }
 
       writeSessionToDisk(target);

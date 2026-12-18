@@ -747,6 +747,32 @@ function PerfettoTraceCanvas({
   );
 }
 
+function CapturedTraceFiles({ session }: { session: SessionData }) {
+  const files = (session.attachments ?? []).filter((item) => item.kind === 'perfetto');
+  if (files.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="text-sm font-semibold text-slate-900">Captured .pftrace files</h2>
+      <p className="mt-1 text-xs text-slate-500">
+        These files were pulled from the Android device. Open one in the Perfetto UI. MPIDP does not turn the binary into slices.
+      </p>
+      <ul className="mt-3 space-y-1 text-xs">
+        {files.map((file) => (
+          <li key={file.id}>
+            <a
+              className="font-mono text-blue-700 underline"
+              href={`/api/sessions/${encodeURIComponent(session.sessionId)}/attachments/${encodeURIComponent(file.file)}`}
+            >
+              {file.file}
+            </a>
+            <span className="ml-2 font-mono text-slate-500">{file.bytes} bytes · {file.capturedAt}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: PerfettoProfilerViewProps) {
   if (!session.perfettoTrace) {
     return (
@@ -754,19 +780,23 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
         <div className="border-b border-slate-200 pb-4">
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Perfetto &amp; OS System Trace Profiler</h1>
           <p className="mt-1 text-xs text-slate-500">
-            This session has no parsed system trace. Start a USB Android profile and capture a trace from Live Monitor. The .pftrace file is saved with the session and opens in the Perfetto UI.
+            This page does not draw an illustrated trace. Capture a Perfetto file from Live Monitor on a connected Android session. The file is listed here and opens in the Perfetto UI.
           </p>
         </div>
+        <CapturedTraceFiles session={session} />
       </div>
     );
   }
 
   return (
-    <PerfettoTraceCanvas
-      key={session.perfettoTrace.traceId}
-      session={session}
-      trace={session.perfettoTrace}
-      onUpdatePerfettoTrace={onUpdatePerfettoTrace}
-    />
+    <div className="space-y-4">
+      <CapturedTraceFiles session={session} />
+      <PerfettoTraceCanvas
+        key={session.perfettoTrace.traceId}
+        session={session}
+        trace={session.perfettoTrace}
+        onUpdatePerfettoTrace={onUpdatePerfettoTrace}
+      />
+    </div>
   );
 }

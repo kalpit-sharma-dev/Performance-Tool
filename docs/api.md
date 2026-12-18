@@ -63,9 +63,13 @@ iOS uses `"platform": "ios"` and the bundle id as `packageName`. `authorizedCons
 
 `POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`.
 
-`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder.
+`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone and capture-replay sessions are refused.
 
-`POST /api/profile/trace` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session and writes a `.pftrace` under `attachments/`.
+`POST /api/profile/trace` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session, writes a `.pftrace` under `attachments/`, and records it on the session. The response includes `attachment`.
+
+`GET /api/sessions/:id/attachments/:file` sends one saved PNG or `.pftrace`. The file name must be a single path segment.
+
+`POST /api/sessions` keeps attachments, API calls, crashes, system events, database rows, journeys, spans, hardware timings, and SDK rows already on disk when the incoming body does not include them. A save from the dashboard cannot delete a file the collector just wrote.
 
 ## Ingest
 
@@ -99,7 +103,19 @@ An API call:
 
 `endpoint` and `durationMs` are required. The stored URL has no query and no userinfo. `dnsMs`, `tlsMs`, and `ttfbMs` are stored only when the body includes them.
 
-A log line is optional (`log.message`). When masking is on, tokens, passwords, OTPs, and card-like numbers in the message are redacted before they are written.
+The same route accepts `dbQuery`, `journey`, `sdk`, `hardware`, and `span`. Each one is rejected unless the fields that make it a real measurement are present. Missing durations, budgets, and frequencies are not filled in.
+
+A database row needs `engine` (`SQLite`, `Room`, `Realm`, `EncryptedSharedPrefs`, or `FileIO`), `operation` (`SELECT`, `INSERT`, `UPDATE`, `TRANSACTION`, `READ`, or `WRITE`), `target`, and `durationMs`.
+
+A journey step needs `journeyName`, `stepName`, `durationMs`, and `status` (`completed`, `degraded`, or `failed`). `frontendMs` and `backendMs` stay null when omitted.
+
+An SDK row needs `sdkName`, `category`, `mode`, the measured `initDurationMs`, `avgCallMs`, `cpuPercent`, `memoryMb`, and `mainThreadBlockMs`, and the matching budgets `initBudgetMs`, `cpuBudgetPercent`, `memoryBudgetMb`, and `mainThreadBlockBudgetMs`. A budget is not copied from the measurement.
+
+A hardware row needs `subsystem` (`Biometric`, `GPS`, `Camera`, `Microphone`, `Bluetooth`, `NFC`, or `Accelerometer`), `operation`, and `durationMs`. `frequencyPerMin`, `authorized`, and `backgroundActive` stay null when omitted.
+
+A span needs `service` (`mobile-ui`, `mobile-sdk`, `api-gateway`, or `core-ledger`), `operation`, and `durationMs`.
+
+A log line is optional (`log.message`). When masking is on, tokens, passwords, OTPs, and card-like numbers in the message are redacted before they are written. Free text on the records above is masked the same way.
 
 ## Settings and retention
 

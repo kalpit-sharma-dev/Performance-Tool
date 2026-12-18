@@ -128,8 +128,8 @@ export interface SdkMetricRecord {
   memoryBudgetMb: number;
   mainThreadBlockMs: number;
   mainThreadBlockBudgetMs: number;
-  callbacksCount: number;
-  errorsCount: number;
+  callbacksCount: number | null;
+  errorsCount: number | null;
   mode: 'Async' | 'Sync' | 'On-demand';
 }
 
@@ -360,10 +360,10 @@ export interface HardwareInteractionRecord {
   subsystem: 'Biometric' | 'GPS' | 'Camera' | 'Microphone' | 'Bluetooth' | 'NFC' | 'Accelerometer';
   operation: string;
   durationMs: number;
-  frequencyPerMin: number;
+  frequencyPerMin: number | null;
   providerOrMode: string;
-  authorized: boolean;
-  backgroundActive: boolean;
+  authorized: boolean | null;
+  backgroundActive: boolean | null;
   screen: string;
 }
 
@@ -375,8 +375,8 @@ export interface JourneyStepRecord {
   screen: string;
   offsetMs: number;
   durationMs: number;
-  frontendMs: number;
-  backendMs: number;
+  frontendMs: number | null;
+  backendMs: number | null;
   apiEndpoint: string | null;
   traceId: string;
   status: 'completed' | 'degraded' | 'failed';
@@ -522,6 +522,14 @@ export interface CollectorState {
   overheadNote: string;
 }
 
+export interface SessionAttachment {
+  id: string;
+  kind: 'screenshot' | 'perfetto';
+  file: string;
+  bytes: number;
+  capturedAt: string;
+}
+
 export interface SessionData {
   schemaVersion: string;
   sessionId: string;
@@ -534,8 +542,10 @@ export interface SessionData {
   status: SessionStatus;
   samplingMode: SamplingMode;
   samplingIntervalMs: number;
-  monitoringOverheadCpuPct: number;
-  monitoringOverheadRamMb: number;
+  /** Device CPU cost of the profiler. Null when the OS did not report it. */
+  monitoringOverheadCpuPct: number | null;
+  /** Device RAM cost of the profiler. Null when the OS did not report it. */
+  monitoringOverheadRamMb: number | null;
   authorizedConsent?: boolean;
   selectedCategories?: string[];
   device: DeviceInfo;
@@ -560,6 +570,8 @@ export interface SessionData {
   userJourneys?: JourneyStepRecord[];
   distributedTraces?: DistributedTraceSpan[];
   perfettoTrace?: PerfettoTraceData;
+  /** Files captured from the device, such as screenshots and .pftrace traces. */
+  attachments?: SessionAttachment[];
   notes: string;
 }
 

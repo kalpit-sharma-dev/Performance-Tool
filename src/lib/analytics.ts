@@ -506,8 +506,8 @@ export function summarizeStorageQueries(queries: StorageDbQueryRecord[]): Storag
 export interface UserJourneyAnalysis {
   journeyName: string;
   totalDurationMs: number;
-  frontendDurationMs: number;
-  backendDurationMs: number;
+  frontendDurationMs: number | null;
+  backendDurationMs: number | null;
   failedStepsCount: number;
   degradedStepsCount: number;
   bottleneckStep: JourneyStepRecord | null;
@@ -516,8 +516,10 @@ export interface UserJourneyAnalysis {
 export function analyzeUserJourney(steps: JourneyStepRecord[]): UserJourneyAnalysis | null {
   if (steps.length === 0) return null;
   const totalDurationMs = steps.reduce((s, step) => s + step.durationMs, 0);
-  const frontendDurationMs = steps.reduce((s, step) => s + step.frontendMs, 0);
-  const backendDurationMs = steps.reduce((s, step) => s + step.backendMs, 0);
+  const frontendValues = steps.map((step) => step.frontendMs).filter((value): value is number => value != null);
+  const frontendDurationMs = frontendValues.length ? frontendValues.reduce((s, value) => s + value, 0) : null;
+  const backendValues = steps.map((step) => step.backendMs).filter((value): value is number => value != null);
+  const backendDurationMs = backendValues.length ? backendValues.reduce((s, value) => s + value, 0) : null;
   const failedStepsCount = steps.filter((s) => s.status === 'failed').length;
   const degradedStepsCount = steps.filter((s) => s.status === 'degraded').length;
   const bottleneckStep = [...steps].sort((a, b) => b.durationMs - a.durationMs)[0] ?? null;

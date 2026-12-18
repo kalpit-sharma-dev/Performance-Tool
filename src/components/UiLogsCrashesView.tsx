@@ -47,6 +47,29 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
         </p>
       </div>
 
+      {(session.attachments ?? []).some((item) => item.kind === 'screenshot') && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h2 className="text-sm font-semibold text-slate-900">Device screenshots</h2>
+          <p className="mt-1 text-xs text-slate-500">PNG files from adb screencap during this Android session.</p>
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {(session.attachments ?? [])
+              .filter((item) => item.kind === 'screenshot')
+              .map((item) => (
+                <figure key={item.id} className="overflow-hidden rounded-lg border border-slate-200">
+                  <img
+                    alt={`Screenshot ${item.file}`}
+                    className="max-h-80 w-full bg-slate-50 object-contain"
+                    src={`/api/sessions/${encodeURIComponent(session.sessionId)}/attachments/${encodeURIComponent(item.file)}`}
+                  />
+                  <figcaption className="px-3 py-2 font-mono text-[11px] text-slate-500">
+                    {item.file} · {item.bytes} bytes
+                  </figcaption>
+                </figure>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* Screen Rendering Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="border-b border-slate-100 pb-3">

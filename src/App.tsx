@@ -27,9 +27,8 @@ import { SettingsDevicesView } from './components/SettingsDevicesView';
 import { TracesJourneysView } from './components/TracesJourneysView';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
 import { evaluatePointAlerts, filterSessionsByRetention, sanitizeTelemetryText } from './lib/analytics';
-import { generatePerfettoTraceForScenario } from './lib/perfetto';
 import { DEFAULT_SETTINGS, SEED_DEVICES } from './lib/seedSessions';
-import type { DeviceInfo, MetricPoint, PerfettoTraceData, SessionData, TelemetrySettings } from './lib/types';
+import type { DeviceInfo, MetricPoint, PerfettoTraceData, SessionAttachment, SessionData, TelemetrySettings } from './lib/types';
 
 function ingestPoint(
   last: MetricPoint | undefined,
@@ -611,109 +610,42 @@ export default function App() {
       };
     }
 
-    if (activeSession.collector?.transport === 'adb') {
-      try {
-        const res = await fetch(kind === 'screenshot' ? '/api/profile/screenshot' : '/api/profile/trace', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: activeSession.sessionId }),
-        });
-        const body = (await res.json()) as { error?: string; bytes?: number; file?: string };
-        if (!res.ok) return { ok: false, message: body.error || 'Device capture failed' };
-        const label = kind === 'screenshot' ? 'screenshot' : 'Perfetto trace';
-        return {
-          ok: true,
-          message: `Saved ${label} ${body.file} (${body.bytes} bytes) from ${activeSession.collector.serial}.`,
-        };
-      } catch {
-        return { ok: false, message: 'Profiler API is unreachable.' };
-      }
-    }
-
-    if (kind === 'system_trace' && activeSession.collectionSource === 'capture-replay') {
+    if (activeSession.collector?.transport !== 'adb' || !activeSession.collector.serial) {
       return {
         ok: false,
-        message: 'Frame timings in this replay were parsed from gfxinfo. A Perfetto file is captured from a connected Android device.',
+        message:
+          kind === 'screenshot'
+            ? 'Screenshots are taken with adb screencap on a connected Android session. This session has no Android collector, so nothing was saved.'
+            : 'A Perfetto trace is captured from a connected Android device. This session has no Android collector, so no trace was generated.',
       };
     }
 
-    const nowIso = new Date().toISOString();
-    const last = activeSession.metrics[activeSession.metrics.length - 1];
-    const offsetMs = last?.offsetMs ?? 0;
-
-    if (kind === 'system_trace') {
-      const freshTrace = generatePerfettoTraceForScenario(
-        activeSession.device,
-        'All Scenarios (Full Capture)',
-        activeSession.application.packageName,
-        activeSession.application.version
-      );
-      updateActiveSession(
-        (curr) => ({
-          ...curr,
-          perfettoTrace: freshTrace,
-          marks: [
-            ...curr.marks,
-            {
-              id: `MK_${Date.now()}`,
-              timestamp: nowIso,
-              offsetMs,
-              label:
-                curr.device.osName === 'iOS'
-                  ? 'Captured iOS os_signpost + MetricKit Trace'
-                  : 'Captured Perfetto System Trace',
-              category: 'snapshot',
-              note: `${freshTrace.engine} (${freshTrace.threadSlices.length} slices, ${freshTrace.frameTimeline.length} frames)`,
-            },
-          ],
-          logs: [
-            ...curr.logs,
-            {
-              id: `LOG_${Date.now()}`,
-              timestamp: nowIso,
-              offsetMs,
-              level: 'INFO',
-              module: curr.device.osName === 'iOS' ? 'InstrumentsBridge' : 'PerfettoTraced',
-              message: `Captured full ${freshTrace.engine} trace (${freshTrace.traceId}) at offset ${offsetMs}ms`,
-              threadId: 'tracer-1',
-              traceId: freshTrace.traceId,
-              sessionId: curr.sessionId,
-              masked: false,
-            },
-          ],
-        }),
-        true
-      );
-      setActiveTab('perfetto');
+    try {
+      const res = await fetch(kind === 'screenshot' ? '/api/profile/screenshot' : '/api/profile/trace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.sessionId }),
+      });
+      const body = (await res.json()) as { error?: string; bytes?: number; file?: string; attachment?: SessionAttachment };
+      if (!res.ok) return { ok: false, message: body.error || 'Device capture failed' };
+      if (body.attachment) {
+        const attachment = body.attachment;
+        updateActiveSession(
+          (curr) => ({
+            ...curr,
+            attachments: [...(curr.attachments ?? []).filter((item) => item.file !== attachment.file), attachment],
+          }),
+          false
+        );
+      }
+      const label = kind === 'screenshot' ? 'screenshot' : 'Perfetto trace';
       return {
         ok: true,
-        message: `Opened an illustrated ${freshTrace.engine} model (${freshTrace.traceId}). It is not a capture from a connected device.`,
+        message: `Saved ${label} ${body.file} (${body.bytes} bytes) from ${activeSession.collector.serial}.`,
       };
+    } catch {
+      return { ok: false, message: 'Profiler API is unreachable.' };
     }
-
-    updateActiveSession(
-      (curr) => ({
-        ...curr,
-        marks: [
-          ...curr.marks,
-          {
-            id: `MK_${Date.now()}`,
-            timestamp: nowIso,
-            offsetMs,
-            label: `Diagnostic Screenshot (${last?.activeScreen ?? 'Viewport'})`,
-            category: 'snapshot',
-            note: last
-              ? `Screenshot marker at ${last.fps} FPS / ${last.appMemoryMb.toFixed(1)} MB PSS.`
-              : 'Screenshot marker. No sample was available for FPS or memory.',
-          },
-        ],
-      }),
-      true
-    );
-    return {
-      ok: true,
-      message: `Saved diagnostic screenshot marker at ${last?.activeScreen ?? 'Viewport'} (${offsetMs}ms).`,
-    };
   };
 
   const handleUpdatePerfettoTrace = (nextTrace: PerfettoTraceData) => {

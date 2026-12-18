@@ -22,9 +22,9 @@ The collector samples on the selected interval (2s, 1s, or 250ms). Each sample s
 
 What each sample tries to read is listed in [metrics.md](metrics.md). Fields the dump does not contain stay null. They are shown as N/A or UNAVAIL.
 
-**Screenshot** runs `adb exec-out screencap -p` and writes a PNG under `data/MobilePerformanceTool/sessions/<id>/attachments/`. Settings can disable this.
+**Screenshot** runs `adb exec-out screencap -p` and writes a PNG under `data/MobilePerformanceTool/sessions/<id>/attachments/`. The file is recorded on the session and shown on **UI, Logs & Crashes**. Settings can disable this. A session that is not an Android adb profile is refused, and no screenshot bookmark is stored.
 
-**Perfetto** runs a short `perfetto` capture on the device and pulls a `.pftrace` into the same `attachments/` folder. Open that file in the Perfetto UI. MPIDP does not parse the binary trace into a flame graph.
+**Perfetto** runs a short `perfetto` capture on the device and pulls a `.pftrace` into the same `attachments/` folder. The file is listed on **Perfetto Trace**. Open it in the Perfetto UI. MPIDP does not parse the binary trace into a flame graph and does not invent a timeline when the device is not connected.
 
 **API latency** is read from logcat tags `OkHttp`, `okhttp.OkHttpClient`, `Volley`, `Cronet`, and `HttpURLConnection`, and from the same patterns if they appear in the warning buffer. A completed line must include a duration. The stored URL is origin plus path. Query strings are removed because they can carry tokens. Request and response bodies are never stored.
 

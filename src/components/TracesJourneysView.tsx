@@ -52,10 +52,10 @@ export function TracesJourneysView({ session }: TracesJourneysViewProps) {
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="text-xs font-medium text-slate-500">Frontend vs Backend Split</div>
             <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-              {analysis.frontendDurationMs} / {analysis.backendDurationMs} ms
+              {analysis.frontendDurationMs == null ? 'N/A' : analysis.frontendDurationMs} / {analysis.backendDurationMs == null ? 'N/A' : analysis.backendDurationMs} ms
             </div>
             <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-              FE {Math.round((analysis.frontendDurationMs / Math.max(1, analysis.totalDurationMs)) * 100)}% · BE {Math.round((analysis.backendDurationMs / Math.max(1, analysis.totalDurationMs)) * 100)}%
+              FE {analysis.frontendDurationMs == null ? 'N/A' : `${Math.round((analysis.frontendDurationMs / Math.max(1, analysis.totalDurationMs)) * 100)}%`} · BE {analysis.backendDurationMs == null ? 'N/A' : `${Math.round((analysis.backendDurationMs / Math.max(1, analysis.totalDurationMs)) * 100)}%`}
             </p>
           </div>
 
@@ -90,7 +90,7 @@ export function TracesJourneysView({ session }: TracesJourneysViewProps) {
         </div>
 
         {journeys.length === 0 ? (
-          <p className="py-8 text-center text-xs text-slate-500">No business user journeys recorded in this session.</p>
+          <p className="py-8 text-center text-xs text-slate-500">No journeys in this session. Steps appear when the app posts them to /api/ingest. A USB profile does not invent a user flow.</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -106,8 +106,8 @@ export function TracesJourneysView({ session }: TracesJourneysViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {journeys.map((step) => {
-                  const fePct = Math.round((step.frontendMs / maxStepMs) * 100);
-                  const bePct = Math.round((step.backendMs / maxStepMs) * 100);
+                  const fePct = step.frontendMs == null ? 0 : Math.round((step.frontendMs / maxStepMs) * 100);
+                  const bePct = step.backendMs == null ? 0 : Math.round((step.backendMs / maxStepMs) * 100);
                   return (
                     <tr key={step.id} className="hover:bg-slate-50">
                       <td className="py-2.5 pr-3 font-medium text-slate-900 whitespace-nowrap">
@@ -125,7 +125,7 @@ export function TracesJourneysView({ session }: TracesJourneysViewProps) {
                           <div className="bg-blue-600" style={{ width: `${bePct}%` }} title={`Backend: ${step.backendMs}ms`} />
                         </div>
                         <div className="mt-1 font-mono tabular-nums text-[11px] text-slate-500">
-                          FE {step.frontendMs}ms · BE {step.backendMs}ms
+                          FE {step.frontendMs == null ? 'N/A' : `${step.frontendMs}ms`} · BE {step.backendMs == null ? 'N/A' : `${step.backendMs}ms`}
                         </div>
                       </td>
                       <td className="py-2.5 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">

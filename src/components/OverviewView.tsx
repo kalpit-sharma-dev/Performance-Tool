@@ -26,12 +26,12 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
   const latest = metrics[metrics.length - 1];
   const avgCpu = metrics.length
     ? (metrics.reduce((sum, m) => sum + m.appCpuPercent, 0) / metrics.length).toFixed(1)
-    : '0.0';
-  const peakCpu = metrics.length ? Math.max(...metrics.map((m) => m.appCpuPercent)).toFixed(1) : '0.0';
-  const peakMem = metrics.length ? Math.max(...metrics.map((m) => m.appMemoryMb)).toFixed(1) : '0.0';
+    : 'N/A';
+  const peakCpu = metrics.length ? Math.max(...metrics.map((m) => m.appCpuPercent)).toFixed(1) : 'N/A';
+  const peakMem = metrics.length ? Math.max(...metrics.map((m) => m.appMemoryMb)).toFixed(1) : 'N/A';
   const avgFps = metrics.length
     ? (metrics.reduce((sum, m) => sum + m.fps, 0) / metrics.length).toFixed(1)
-    : '0.0';
+    : 'N/A';
   const totalJanks = metrics.reduce((sum, m) => sum + m.renderJanks, 0);
 
   const leak = detectMemoryLeak(metrics);
@@ -104,8 +104,8 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <Cpu className="h-4 w-4 text-blue-600" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">{avgCpu}%</span>
-            <span className="text-xs font-mono tabular-nums text-slate-500">avg · peak {peakCpu}%</span>
+            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">{avgCpu === 'N/A' ? 'N/A' : `${avgCpu}%`}</span>
+            <span className="text-xs font-mono tabular-nums text-slate-500">avg · peak {peakCpu === 'N/A' ? 'N/A' : `${peakCpu}%`}</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             Cold {session.application.coldStartMs == null ? 'N/A' : `${session.application.coldStartMs}ms`} · Warm {session.application.warmStartMs == null ? 'N/A' : `${session.application.warmStartMs}ms`} · Hot {session.application.hotStartMs == null ? 'N/A' : `${session.application.hotStartMs}ms`}
@@ -118,9 +118,9 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <HardDrive className="h-4 w-4 text-amber-600" />
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 whitespace-nowrap">{peakMem} MB</span>
+            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 whitespace-nowrap">{peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</span>
             <span className={`text-xs font-semibold whitespace-nowrap ${leak.suspected ? 'text-red-600' : 'text-emerald-600'}`}>
-              {leak.suspected ? `Suspected leak (+${leak.growthPercent}%)` : 'Baseline stable'}
+              {metrics.length < 4 ? 'Not enough samples' : leak.suspected ? `Suspected leak (+${leak.growthPercent}%)` : 'Baseline stable'}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -137,7 +137,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <Activity className="h-4 w-4 text-violet-600" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">{avgFps} FPS</span>
+            <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">{avgFps === 'N/A' ? 'N/A' : `${avgFps} FPS`}</span>
             <span className="text-xs font-mono tabular-nums text-slate-500">{totalJanks} total janks</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
@@ -404,7 +404,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
                     {sdk.mainThreadBlockMs} ms <span className="text-slate-400">/ {sdk.mainThreadBlockBudgetMs}</span>
                   </td>
                   <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-600">
-                    {sdk.callbacksCount} / <span className={sdk.errorsCount > 0 ? 'text-red-600 font-semibold' : ''}>{sdk.errorsCount}</span>
+                    {sdk.callbacksCount ?? 'N/A'} / <span className={(sdk.errorsCount ?? 0) > 0 ? 'text-red-600 font-semibold' : ''}>{sdk.errorsCount ?? 'N/A'}</span>
                   </td>
                   <td className="py-2.5 text-right font-semibold">
                     <span

@@ -208,7 +208,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
     <div class="meta" style="margin-top:6px;">
       Window: ${escapeHtml(session.startTime)} to ${escapeHtml(session.endTime ?? 'Active')} ·
       Sampling: ${session.samplingMode} (${session.samplingIntervalMs}ms) ·
-      Monitoring Overhead: ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB RAM ·
+      Collector time: ${session.collector?.lastSampleDurationMs == null ? 'not measured' : `${session.collector.lastSampleDurationMs} ms on the last sample`} · Device profiler CPU/RAM: ${session.monitoringOverheadCpuPct == null ? 'not measured' : `${session.monitoringOverheadCpuPct}%`} / ${session.monitoringOverheadRamMb == null ? 'not measured' : `${session.monitoringOverheadRamMb} MB`} ·
       Battery Health: ${session.device.batteryHealthPct ?? 'N/A'}% (${session.device.batteryCapacityMah ?? '—'} mAh)
     </div>
   </div>

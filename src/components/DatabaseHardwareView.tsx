@@ -115,7 +115,11 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
         </div>
 
         {filteredQueries.length === 0 ? (
-          <p className="py-8 text-center text-xs text-slate-500">No database or disk I/O records match this filter.</p>
+          <p className="py-8 text-center text-xs text-slate-500">
+            {queries.length === 0
+              ? 'No SQL or file timings in this session. They appear when the app posts them to /api/ingest. adb cannot see statement text.'
+              : 'No database or disk I/O records match this filter.'}
+          </p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -195,9 +199,9 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
                     <td className="py-2.5 pr-3 font-mono text-slate-600">{hw.providerOrMode}</td>
                     <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">{hw.screen}</td>
                     <td className="py-2.5 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900">{hw.durationMs} ms</td>
-                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-700">{hw.frequencyPerMin}/m</td>
+                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-700">{hw.frequencyPerMin == null ? 'N/A' : `${hw.frequencyPerMin}/m`}</td>
                     <td className="py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
-                      {hw.authorized ? 'Authorized' : 'Denied'} · {hw.backgroundActive ? 'BG Active' : 'FG Only'}
+                      {hw.authorized == null ? 'Auth N/A' : hw.authorized ? 'Authorized' : 'Denied'} · {hw.backgroundActive == null ? 'FG/BG N/A' : hw.backgroundActive ? 'BG Active' : 'FG Only'}
                     </td>
                   </tr>
                 ))}
