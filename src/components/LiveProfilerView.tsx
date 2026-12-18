@@ -181,7 +181,8 @@ export function LiveProfilerView({
 
   const getMetricValue = (p: MetricPoint, key: MetricSeriesKey): number | null => {
     if (key === 'marks') return null;
-    return p[key] as number | null;
+    const value = p[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
   };
 
   const toggleGroup = (groupName: SeriesMeta['group']) => {
@@ -763,7 +764,7 @@ export function LiveProfilerView({
                               {s.label}
                             </span>
                             <span className="font-semibold text-slate-900 shrink-0">
-                              {val === null ? 'UNAVAIL' : `${val.toFixed(s.unit === '' ? 0 : 2)} ${s.unit}`}
+                              {val == null ? 'UNAVAIL' : `${val.toFixed(s.unit === '' ? 0 : 2)} ${s.unit}`}
                             </span>
                           </div>
                         );
