@@ -50,18 +50,11 @@ const SCENARIOS: PerfettoTraceData['scenario'][] = [
   'Battery & Thermal Rails',
 ];
 
-export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: PerfettoProfilerViewProps) {
-  const trace = useMemo(
-    () =>
-      session.perfettoTrace ??
-      generatePerfettoTraceForScenario(
-        session.device,
-        'All Scenarios (Full Capture)',
-        session.application.packageName,
-        session.application.version
-      ),
-    [session]
-  );
+function PerfettoTraceCanvas({
+  session,
+  trace,
+  onUpdatePerfettoTrace,
+}: PerfettoProfilerViewProps & { trace: PerfettoTraceData }) {
 
   const [scenario, setScenario] = useState<PerfettoTraceData['scenario']>(trace.scenario);
   const [zoomUs, setZoomUs] = useState<[number, number]>([0, trace.durationUs]);
@@ -107,13 +100,13 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
     setAreaSelectionUs(null);
     setSelectedEntity(next.threadSlices[0] ? { kind: 'slice', item: next.threadSlices[0] } : null);
     setSqlResult(executePerfettoSql(next, sqlInput));
-    setCaptureMsg(`Captured ${next.engine} trace (${next.scenario}) with ${next.schedSlices.length} CPU sched & ${next.threadSlices.length} nested slices.`);
+    setCaptureMsg(`Built an illustrative ${next.engine} model (${next.scenario}). This is not a capture from the phone.`);
   };
 
   const handleExportChromeJson = () => {
     const json = exportPerfettoChromeTraceJson(session);
     triggerDownload(`${session.sessionId}_perfetto.trace.json`, json, 'application/json;charset=utf-8');
-    setCaptureMsg(`Exported ui.perfetto.dev compatible trace JSON (${session.sessionId}_perfetto.trace.json).`);
+    setCaptureMsg(`Exported the stored timeline as Chrome trace JSON. A device capture is the .pftrace file from Live Monitor.`);
   };
 
   const handleRunSql = (queryText = sqlInput) => {
@@ -185,7 +178,7 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
             Perfetto &amp; OS System Trace Profiler ({session.device.osName})
           </h1>
           <p className="mt-1 text-xs text-slate-500 font-mono">
-            Engine: {trace.engine} · Probes: {trace.probesEnabled.slice(0, 4).join(', ')}
+            Illustrative model · Engine: {trace.engine} · Probes: {trace.probesEnabled.slice(0, 4).join(', ')}
             {trace.probesEnabled.length > 4 ? ` +${trace.probesEnabled.length - 4}` : ''}
           </p>
         </div>
@@ -211,7 +204,7 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Play className="h-3.5 w-3.5" />
-            Record Scenario Trace
+            Build illustrative model
           </button>
 
           <button
@@ -801,5 +794,46 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
         </div>
       </div>
     </div>
+  );
+}
+
+export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: PerfettoProfilerViewProps) {
+  if (!session.perfettoTrace) {
+    return (
+      <div className="space-y-4">
+        <div className="border-b border-slate-200 pb-4">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">Perfetto &amp; OS System Trace Profiler</h1>
+          <p className="mt-1 text-xs text-slate-500">
+            This session has no stored system trace. A USB Android profile can save a .pftrace file from Live Monitor. The button below builds an illustrative timeline for the UI. It is not a capture from the phone.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            onUpdatePerfettoTrace(
+              generatePerfettoTraceForScenario(
+                session.device,
+                'All Scenarios (Full Capture)',
+                session.application.packageName,
+                session.application.version
+              )
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+        >
+          <Play className="h-3.5 w-3.5" />
+          Build illustrative model
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <PerfettoTraceCanvas
+      key={session.perfettoTrace.traceId}
+      session={session}
+      trace={session.perfettoTrace}
+      onUpdatePerfettoTrace={onUpdatePerfettoTrace}
+    />
   );
 }

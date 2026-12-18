@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera, Cpu, HardDrive } from 'lucide-react';
 import { detectMemoryLeak, formatOffsetTime } from '../lib/analytics';
 import type { SessionData } from '../lib/types';
@@ -14,38 +14,40 @@ interface HeapSnapshot {
   pssMb: number;
   dalvikMb: number | null;
   nativeMb: number | null;
-  retainedObjects: number;
+  retainedObjects: number | null;
+}
+
+function buildHeapSnapshots(metrics: SessionData['metrics']): HeapSnapshot[] {
+  const first = metrics[0];
+  const mid = metrics[Math.floor(metrics.length / 2)] ?? first;
+  if (!first) return [];
+  return [
+    {
+      id: 'SNAP_BASE',
+      label: `Baseline (${first.activeScreen})`,
+      offsetMs: first.offsetMs,
+      pssMb: first.appMemoryMb,
+      dalvikMb: first.dalvikMemoryMb,
+      nativeMb: first.nativeMemoryMb,
+      retainedObjects: null,
+    },
+    {
+      id: 'SNAP_MID',
+      label: `Post-Navigation (${mid.activeScreen})`,
+      offsetMs: mid.offsetMs,
+      pssMb: mid.appMemoryMb,
+      dalvikMb: mid.dalvikMemoryMb,
+      nativeMb: mid.nativeMemoryMb,
+      retainedObjects: null,
+    },
+  ];
 }
 
 export function CpuMemoryView({ session }: CpuMemoryViewProps) {
   const metrics = session.metrics;
   const latest = metrics[metrics.length - 1];
   const leak = detectMemoryLeak(metrics);
-  const [snapshots, setSnapshots] = useState<HeapSnapshot[]>(() => {
-    const first = metrics[0];
-    const mid = metrics[Math.floor(metrics.length / 2)] ?? first;
-    if (!first) return [];
-    return [
-      {
-        id: 'SNAP_BASE',
-        label: `Baseline (${first.activeScreen})`,
-        offsetMs: first.offsetMs,
-        pssMb: first.appMemoryMb,
-        dalvikMb: first.dalvikMemoryMb,
-        nativeMb: first.nativeMemoryMb,
-        retainedObjects: 1420,
-      },
-      {
-        id: 'SNAP_MID',
-        label: `Post-Navigation (${mid.activeScreen})`,
-        offsetMs: mid.offsetMs,
-        pssMb: mid.appMemoryMb,
-        dalvikMb: mid.dalvikMemoryMb,
-        nativeMb: mid.nativeMemoryMb,
-        retainedObjects: 1890,
-      },
-    ];
-  });
+  const [snapshots, setSnapshots] = useState<HeapSnapshot[]>(() => buildHeapSnapshots(metrics));
 
   const captureSnapshot = () => {
     if (!latest) return;
@@ -58,17 +60,12 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
         pssMb: latest.appMemoryMb,
         dalvikMb: latest.dalvikMemoryMb,
         nativeMb: latest.nativeMemoryMb,
-        retainedObjects: 1420 + Math.max(0, Math.round((latest.appMemoryMb - (metrics[0]?.appMemoryMb ?? 0)) * 3.1)),
+        retainedObjects: null,
       },
     ]);
   };
 
-  const avgCpu = metrics.length ? metrics.reduce((s, m) => s + m.appCpuPercent, 0) / metrics.length : 0;
-  const coreCount = session.device.cpuCores;
-  const perCoreLoads = Array.from({ length: coreCount }, (_, i) => {
-    const base = Math.min(98, (avgCpu / coreCount) * (i < 2 ? 2.4 : i < 4 ? 1.5 : 0.7));
-    return Number(Math.max(4, base).toFixed(1));
-  });
+  const measuredCores = latest?.perCoreCpuPercent?.filter((value): value is number => typeof value === 'number') ?? [];
 
   const maxMem = Math.max(900, ...metrics.map((m) => m.appMemoryMb));
   const totalGcCount = metrics.reduce((s, m) => s + m.gcCount, 0);
@@ -76,6 +73,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
 
   const flameFrames = session.flameFrames ?? [];
   const [selectedFrameId, setSelectedFrameId] = useState<string>(flameFrames[0]?.id ?? '');
+
+  useEffect(() => {
+    setSnapshots(buildHeapSnapshots(session.metrics));
+    setSelectedFrameId(session.flameFrames?.[0]?.id ?? '');
+  }, [session.sessionId]);
   const selectedFrame = flameFrames.find((f) => f.id === selectedFrameId) ?? flameFrames[0] ?? null;
   const maxDepth = Math.max(0, ...flameFrames.map((f) => f.depth));
 
@@ -122,14 +124,18 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="mt-4 space-y-2.5">
             {session.device.capabilities.perCoreCpu === 'unavailable' ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                Per-core CPU telemetry is marked <strong>unavailable</strong> on {session.device.osName} {session.device.osVersion} due to OS sandbox restrictions. App process CPU remains measured via task_info.
+                Per-core CPU telemetry is marked <strong>unavailable</strong> on {session.device.osName} {session.device.osVersion}. App process CPU is shown only when a collector actually measured it.
+              </div>
+            ) : measuredCores.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                Per-core utilization was not collected for this session. Process CPU remains available from the samples that were recorded. A live Android profile fills these bars from /proc/stat deltas.
               </div>
             ) : (
-              perCoreLoads.map((load, idx) => (
+              measuredCores.map((load, idx) => (
                 <div key={idx} className="space-y-1">
                   <div className="flex justify-between text-xs font-mono tabular-nums">
                     <span className="text-slate-600">
-                      Core {idx} ({idx < 2 ? 'Prime' : idx < 4 ? 'Perf' : 'Efficiency'})
+                      Core {idx}
                     </span>
                     <span className="font-semibold text-slate-900">{load}%</span>
                   </div>
@@ -147,7 +153,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-xs font-mono tabular-nums">
             <div>
               <div className="text-slate-500">Active Threads</div>
-              <div className="mt-0.5 text-base font-bold text-slate-900">{latest?.threads ?? 0}</div>
+              <div className="mt-0.5 text-base font-bold text-slate-900">{latest?.threads == null ? 'UNAVAIL' : latest.threads}</div>
             </div>
             <div>
               <div className="text-slate-500">Thermal Status</div>
@@ -178,6 +184,13 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
+                {session.cpuHotspots.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-slate-500">
+                      No method samples in this session. dumpsys cpuinfo reports process and thread CPU, not symbol stacks. A Perfetto trace from a connected Android device is the source for call stacks.
+                    </td>
+                  </tr>
+                )}
                 {session.cpuHotspots.map((node) => (
                   <tr key={node.id} className="hover:bg-slate-50">
                     <td className="py-2.5 pr-3 font-mono text-slate-900 break-all">{node.symbol}</td>
@@ -199,7 +212,11 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">CPU Call-Stack Flame Graph</h2>
-              <p className="text-xs text-slate-500">Click any stack frame to inspect self vs inclusive execution time</p>
+              <p className="text-xs text-slate-500">
+                {session.collectionSource === 'recorded-example'
+                  ? 'Recorded example stacks shipped with this demo. A device profile does not include symbol stacks.'
+                  : 'Click any stack frame to inspect self vs inclusive execution time.'}
+              </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-slate-600">
               <span><span className="inline-block h-2 w-2 rounded-sm bg-blue-600 mr-1" />UI Thread</span>
@@ -283,6 +300,13 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                {(session.threadSamples ?? []).length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-4 font-sans text-slate-500">
+                      No thread rows were collected. A live Android sample lists the process and the thread lines from dumpsys cpuinfo.
+                    </td>
+                  </tr>
+                )}
                 {(session.threadSamples ?? []).map((t) => (
                   <tr key={t.tid} className="hover:bg-slate-50">
                     <td className="py-2 pr-2 text-slate-900">
@@ -437,7 +461,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                       <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600">
                         {snap.nativeMb === null ? 'N/A' : snap.nativeMb.toFixed(1)}
                       </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums text-slate-700">{snap.retainedObjects}</td>
+                      <td className="py-2.5 text-right font-mono tabular-nums text-slate-700">{snap.retainedObjects == null ? 'n/a' : snap.retainedObjects}</td>
                     </tr>
                   );
                 })}
@@ -455,6 +479,9 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
             <p className="text-xs text-slate-500">Top subsystems consuming Dalvik/Native memory across screen lifecycles</p>
           </div>
           <div className="mt-3 space-y-2.5 text-xs">
+            {(session.memoryByComponent ?? []).length === 0 && (
+              <p className="text-slate-500">No meminfo App Summary was stored for this session.</p>
+            )}
             {(session.memoryByComponent ?? []).map((slice) => (
               <div key={slice.component} className="space-y-1">
                 <div className="flex justify-between gap-2">
@@ -477,6 +504,9 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
             <p className="text-xs text-slate-500">Process state changes, onTrimMemory events, and background telemetry flushes</p>
           </div>
           <div className="mt-3 divide-y divide-slate-100 text-xs">
+            {(session.lifecycleEvents ?? []).length === 0 && (
+              <p className="py-3 text-slate-500">No resumed-activity changes were recorded for this session.</p>
+            )}
             {(session.lifecycleEvents ?? []).map((ev) => (
               <div key={ev.id} className="py-2 flex items-start justify-between gap-3">
                 <div>

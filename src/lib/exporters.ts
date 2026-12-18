@@ -214,7 +214,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
   </div>
 
   <div class="grid">
-    <div class="kpi"><div class="kpi-label">App Performance Score</div><div class="kpi-val">${perfScore.score}/100 (${perfScore.grade})</div></div>
+    <div class="kpi"><div class="kpi-label">App Performance Score</div><div class="kpi-val">${perfScore.score == null ? 'N/A' : `${perfScore.score}/100`} (${perfScore.grade})</div></div>
     <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu}%</div></div>
     <div class="kpi"><div class="kpi-label">Peak App PSS Memory</div><div class="kpi-val">${peakMem} MB</div></div>
     <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps} FPS</div></div>
@@ -429,7 +429,15 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
   );
   root.file('storage_metrics.json', JSON.stringify({ summary: session.storageSummary ?? null, dbQueries: session.dbQueries ?? [] }, null, 2));
   root.file('logs.json', JSON.stringify(session.logs, null, 2));
-  root.file('errors.json', JSON.stringify(session.alerts, null, 2));
+  root.file('alerts.json', JSON.stringify(session.alerts, null, 2));
+  root.file(
+    'errors.json',
+    JSON.stringify(
+      session.logs.filter((log) => log.level === 'ERROR' || log.level === 'FATAL'),
+      null,
+      2
+    )
+  );
   root.file('crashes.json', JSON.stringify(session.crashes, null, 2));
   root.file('traces.json', JSON.stringify({ userJourneys: session.userJourneys ?? [], distributedTraces: session.distributedTraces ?? [], perfettoTrace: session.perfettoTrace ?? null }, null, 2));
   root.file('perfetto_trace.json', exportPerfettoChromeTraceJson(session));

@@ -40,7 +40,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             {summary ? `${summary.databaseSizeMb.toFixed(1)} MB` : 'N/A'}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            App total {summary?.appStorageUsedMb ?? 0} MB (+{summary?.appStorageGrowthMb ?? 0} MB growth)
+            {summary ? `App total ${summary.appStorageUsedMb} MB (+${summary.appStorageGrowthMb} MB growth)` : 'Storage was not collected for this session'}
           </p>
         </div>
 
@@ -50,10 +50,12 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             <AlertTriangle className={`h-4 w-4 ${queryStats.slowQueriesCount + queryStats.errorQueriesCount > 0 ? 'text-amber-600' : 'text-emerald-600'}`} />
           </div>
           <div className="mt-2 font-mono tabular-nums text-2xl font-bold text-slate-900">
-            {queryStats.slowQueriesCount} slow · {queryStats.errorQueriesCount} err
+            {queries.length === 0 ? 'N/A' : `${queryStats.slowQueriesCount} slow · ${queryStats.errorQueriesCount} err`}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Avg {queryStats.avgDurationMs} ms · P95 {queryStats.p95DurationMs} ms ({queryStats.totalOps} ops)
+            {queries.length === 0
+              ? 'No database queries in this session'
+              : `Avg ${queryStats.avgDurationMs} ms · P95 ${queryStats.p95DurationMs} ms (${queryStats.totalOps} ops)`}
           </p>
         </div>
 
@@ -66,8 +68,9 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             {summary ? `${summary.fileReadMb.toFixed(1)}R / ${summary.fileWriteMb.toFixed(1)}W MB` : 'N/A'}
           </div>
           <p className="mt-1 text-xs font-mono tabular-nums text-slate-500">
-            {summary?.readOpsCount ?? 0} reads · {summary?.writeOpsCount ?? 0} writes
-            {summary?.excessiveDiskWritesWarning ? ' · Excessive write burst' : ''}
+            {summary
+              ? `${summary.readOpsCount} reads · ${summary.writeOpsCount} writes${summary.excessiveDiskWritesWarning ? ' · Excessive write burst' : ''}`
+              : 'File I/O was not collected for this session'}
           </p>
         </div>
 
@@ -80,7 +83,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             {summary ? `${summary.cacheHitRatioPct.toFixed(1)}%` : 'N/A'}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Low storage event: {summary?.lowStorageWarning ? 'Triggered' : 'None'}
+            {summary ? `Low storage event: ${summary.lowStorageWarning ? 'Triggered' : 'None'}` : 'Cache stats were not collected'}
           </p>
         </div>
       </div>

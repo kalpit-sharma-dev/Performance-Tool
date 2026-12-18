@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Archive, Download, FileCode2, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react';
 import { computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets } from '../lib/analytics';
 import {
@@ -18,6 +18,12 @@ interface ReportsExportViewProps {
 
 export function ReportsExportView({ session, sessions, encryptLocalExports }: ReportsExportViewProps) {
   const [compareId, setCompareId] = useState<string>(sessions.find((s) => s.sessionId !== session.sessionId)?.sessionId ?? '');
+
+  useEffect(() => {
+    if (compareId === session.sessionId || !sessions.some((item) => item.sessionId === compareId)) {
+      setCompareId(sessions.find((item) => item.sessionId !== session.sessionId)?.sessionId ?? '');
+    }
+  }, [session.sessionId, sessions, compareId]);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [showPdfPreview, setShowPdfPreview] = useState(false);
   const [passphrase, setPassphrase] = useState('mpidp-local-vault-2026');

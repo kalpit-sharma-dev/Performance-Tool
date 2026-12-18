@@ -78,7 +78,9 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <span className="mx-2 text-slate-300">·</span>
             hashuserid: {session.application.hashUserId}
             <span className="mx-2 text-slate-300">·</span>
-            Overhead: {session.monitoringOverheadCpuPct}% CPU / {session.monitoringOverheadRamMb} MB
+            {session.collector
+              ? `Collector ${session.collector.transport} · last sample ${session.collector.lastSampleDurationMs ?? '—'} ms · ${session.collector.overheadNote}`
+              : `Recorded example · overhead field ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -121,7 +123,10 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Slope {leak.slopeMbPerMin >= 0 ? '+' : ''}{leak.slopeMbPerMin} MB/min · {leak.retainedObjectsCount} retained objs
+            {leak.slopeMbPerMin === 0 && leak.evidence.some((line) => line.includes('withheld'))
+              ? 'Slope withheld on a short window'
+              : `Slope ${leak.slopeMbPerMin >= 0 ? '+' : ''}${leak.slopeMbPerMin} MB/min`}
+            {' · object counts not collected'}
           </p>
         </div>
 
@@ -173,10 +178,16 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           <div className="flex items-baseline gap-1.5">
             <span
               className={`text-xl font-bold ${
-                perfScore.grade === 'Good' ? 'text-emerald-600' : perfScore.grade === 'Fair' ? 'text-amber-600' : 'text-red-600'
+                perfScore.grade === 'Good'
+                  ? 'text-emerald-600'
+                  : perfScore.grade === 'Fair'
+                    ? 'text-amber-600'
+                    : perfScore.grade === 'Poor'
+                      ? 'text-red-600'
+                      : 'text-slate-500'
               }`}
             >
-              {perfScore.score}/100
+              {perfScore.score == null ? 'N/A' : `${perfScore.score}/100`}
             </span>
             <span className="text-slate-500 font-sans font-semibold">{perfScore.grade}</span>
           </div>

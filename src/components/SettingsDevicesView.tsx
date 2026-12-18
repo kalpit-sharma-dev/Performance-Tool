@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, Send, Shield, Smartphone, Sliders } from 'lucide-react';
 import { DEFAULT_SCORE_WEIGHTS } from '../lib/analytics';
 import type { DeviceInfo, SessionData, TelemetrySettings } from '../lib/types';
@@ -8,7 +8,7 @@ interface SettingsDevicesViewProps {
   session: SessionData;
   settings: TelemetrySettings;
   onSaveSettings: (next: TelemetrySettings) => void;
-  onApplyRetention: () => Promise<{ purgedIds: string[]; keptCount: number }>;
+  onApplyRetention: (retentionDays: number) => Promise<{ purgedIds: string[]; keptCount: number }>;
   onIngestTestMetric: (payload: { appCpuPercent: number; appMemoryMb: number; fps: number; logMessage: string }) => Promise<{ maskedFieldsCount: number }>;
 }
 
@@ -21,6 +21,10 @@ export function SettingsDevicesView({
   onIngestTestMetric,
 }: SettingsDevicesViewProps) {
   const [draft, setDraft] = useState<TelemetrySettings>(settings);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
   const [savedFlag, setSavedFlag] = useState(false);
   const [retentionNotice, setRetentionNotice] = useState<string | null>(null);
 
@@ -310,7 +314,7 @@ export function SettingsDevicesView({
             <button
               type="button"
               onClick={async () => {
-                const res = await onApplyRetention();
+                const res = await onApplyRetention(draft.retentionDays);
                 setRetentionNotice(
                   res.purgedIds.length > 0
                     ? `Purged ${res.purgedIds.length} expired session(s); ${res.keptCount} active sessions kept.`

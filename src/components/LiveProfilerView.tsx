@@ -18,13 +18,17 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
-import type { DeviceInfo, MetricPoint, MetricSeriesKey, SessionData } from '../lib/types';
+import type { DeviceInfo, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
+import { DeviceConnectPanel } from './DeviceConnectPanel';
 
 interface LiveProfilerViewProps {
   session: SessionData;
   devices: DeviceInfo[];
+  deviceNotes: string[];
+  streamNotice: string | null;
   disableScreenshots: boolean;
   isStreaming: boolean;
+  samplingMode: SamplingMode;
   onStartStream: () => void;
   onPauseStream: () => void;
   onStopAndSave: () => void;
@@ -40,8 +44,9 @@ interface LiveProfilerViewProps {
     version: string;
     categories: string[];
     authorizedConsent: boolean;
-  }) => void;
-  onCaptureArtifact: (kind: 'screenshot' | 'system_trace') => { ok: boolean; message: string };
+  }) => Promise<boolean>;
+  onCaptureArtifact: (kind: 'screenshot' | 'system_trace') => Promise<{ ok: boolean; message: string }>;
+  onSessionReady: (session: SessionData) => void;
 }
 
 interface SeriesMeta {
@@ -88,8 +93,11 @@ const AVAILABLE_CATEGORIES = ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'S
 export function LiveProfilerView({
   session,
   devices,
+  deviceNotes,
+  streamNotice,
   disableScreenshots,
   isStreaming,
+  samplingMode,
   onStartStream,
   onPauseStream,
   onStopAndSave,
@@ -99,6 +107,7 @@ export function LiveProfilerView({
   onChangeSampling,
   onCreateSession,
   onCaptureArtifact,
+  onSessionReady,
 }: LiveProfilerViewProps) {
   const [enabledSeries, setEnabledSeries] = useState<Record<MetricSeriesKey, boolean>>({
     marks: true,
@@ -132,9 +141,10 @@ export function LiveProfilerView({
   const [artifactNotice, setArtifactNotice] = useState<{ ok: boolean; message: string } | null>(null);
 
   // New Session modal / drawer state
+  const connectedDevices = devices.filter((device) => device.connected);
   const [showNewSession, setShowNewSession] = useState(false);
   const [newName, setNewName] = useState('Pre-Release Regression Trace');
-  const [newDeviceId, setNewDeviceId] = useState(devices[0]?.deviceId ?? 'DEVICE_ANDROID_01');
+  const [newDeviceId, setNewDeviceId] = useState(connectedDevices[0]?.deviceId ?? '');
   const [newAppName, setNewAppName] = useState('FinBank Mobile');
   const [newPkg, setNewPkg] = useState('com.finbank.mobile');
   const [newVersion, setNewVersion] = useState('5.2.1');
@@ -231,6 +241,19 @@ export function LiveProfilerView({
 
   return (
     <div className="space-y-4">
+      <DeviceConnectPanel samplingMode={samplingMode} onSessionReady={onSessionReady} />
+      {streamNotice && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">{streamNotice}</div>
+      )}
+      {deviceNotes.length > 0 && connectedDevices.length === 0 && (
+        <p className="text-xs text-slate-500">{deviceNotes[0]}</p>
+      )}
+      {session.collector && (
+        <p className="text-xs font-mono text-slate-500">
+          Source {session.collectionSource} · {session.collector.packageName}
+          {session.collector.serial ? ` · ${session.collector.serial}` : ''} · last sample {session.collector.lastSampleDurationMs ?? '—'} ms. {session.collector.overheadNote}
+        </p>
+      )}
       {/* Top Session Control Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -302,7 +325,9 @@ export function LiveProfilerView({
 
           <button
             type="button"
-            onClick={() => setArtifactNotice(onCaptureArtifact('screenshot'))}
+            onClick={() => {
+              void onCaptureArtifact('screenshot').then(setArtifactNotice);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Camera className="h-3.5 w-3.5 text-slate-600" />
@@ -311,7 +336,9 @@ export function LiveProfilerView({
 
           <button
             type="button"
-            onClick={() => setArtifactNotice(onCaptureArtifact('system_trace'))}
+            onClick={() => {
+              void onCaptureArtifact('system_trace').then(setArtifactNotice);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileCode className="h-3.5 w-3.5 text-violet-600" />
@@ -374,10 +401,10 @@ export function LiveProfilerView({
 
       {showNewSession && (
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!consentChecked) return;
-            onCreateSession({
+            const started = await onCreateSession({
               name: newName.trim() || 'Authorized Profiling Session',
               deviceId: newDeviceId,
               appName: newAppName.trim() || 'FinBank Mobile',
@@ -386,6 +413,7 @@ export function LiveProfilerView({
               categories: newCategories,
               authorizedConsent: consentChecked,
             });
+            if (!started) return;
             setShowNewSession(false);
             setConsentChecked(false);
             setZoomRange(null);
@@ -410,11 +438,15 @@ export function LiveProfilerView({
             <div>
               <label htmlFor="ns-device" className="block text-slate-600 mb-1">Target Device</label>
               <select id="ns-device" value={newDeviceId} onChange={(e) => setNewDeviceId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-                {devices.map((d) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.manufacturer} {d.model} ({d.osName} {d.osVersion})
-                  </option>
-                ))}
+                {connectedDevices.length === 0 ? (
+                  <option value="">No device connected</option>
+                ) : (
+                  connectedDevices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.manufacturer} {d.model} ({d.osName} {d.osVersion})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
             <div>
@@ -503,7 +535,7 @@ export function LiveProfilerView({
             {visiblePoints.length === 0 ? (
               <div className="flex h-[380px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center p-6">
                 <p className="text-sm font-semibold text-slate-700">No telemetry samples in current buffer</p>
-                <p className="mt-1 text-xs text-slate-500">Start live capture or trigger a simulated mobile workload below.</p>
+                <p className="mt-1 text-xs text-slate-500">Start a device profile or replay the sample capture. Recorded examples stay as they were saved.</p>
                 <button
                   type="button"
                   onClick={onStartStream}
@@ -610,27 +642,34 @@ export function LiveProfilerView({
 
                   {/* Render enabled telemetry lines */}
                   {SERIES_CONFIG.filter((s) => s.key !== 'marks' && enabledSeries[s.key]).map((series) => {
-                    const pts: string[] = [];
+                    const segments: string[][] = [];
+                    let segment: string[] = [];
                     visiblePoints.forEach((p, idx) => {
                       const val = getMetricValue(p, series.key);
-                      if (val === null || val === undefined) return;
+                      if (val === null || val === undefined) {
+                        if (segment.length > 0) segments.push(segment);
+                        segment = [];
+                        return;
+                      }
                       const x = visiblePoints.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (visiblePoints.length - 1)) * plotW;
                       const norm = Math.min(1, Math.max(0, val / series.maxScale));
                       const y = padTop + plotH - norm * plotH;
-                      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+                      segment.push(`${x.toFixed(1)},${y.toFixed(1)}`);
                     });
-                    if (pts.length < 2) return null;
-                    return (
+                    if (segment.length > 0) segments.push(segment);
+                    const drawn = segments.filter((points) => points.length >= 2);
+                    if (drawn.length === 0) return null;
+                    return drawn.map((points, segmentIndex) => (
                       <polyline
-                        key={series.key}
+                        key={`${series.key}-${segmentIndex}`}
                         fill="none"
                         stroke={series.color}
                         strokeWidth={highQualityChart ? 1.8 : 1.2}
+                        points={points.join(' ')}
                         strokeLinejoin="round"
                         opacity={0.92}
-                        points={pts.join(' ')}
                       />
-                    );
+                    ));
                   })}
 
                   {/* Drag brush selection box */}
@@ -689,7 +728,7 @@ export function LiveProfilerView({
                         {hoverIdx !== null ? 'Cursor Sample' : 'Latest Sample'} · {formatOffsetTime(activePoint.offsetMs)}
                       </span>
                       <span className="font-mono text-slate-600 tabular-nums">
-                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType} ({activePoint.networkSpeedMbps} Mbps) · Thermal: {activePoint.thermalState} ({activePoint.batteryTempC}°C)
+                        Screen: {activePoint.activeScreen} · Network: {activePoint.networkType} ({activePoint.networkSpeedMbps == null ? 'UNAVAIL' : `${activePoint.networkSpeedMbps} Mbps`}) · Thermal: {activePoint.thermalState} ({activePoint.batteryTempC}°C)
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 text-xs font-mono tabular-nums">
@@ -717,8 +756,8 @@ export function LiveProfilerView({
           {/* Workload / Bottleneck Simulator & Bookmark Controls */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
             <div>
-              <div className="text-xs font-semibold text-slate-800">Profiled Workload &amp; Bottleneck Triggers</div>
-              <p className="text-xs text-slate-500">Inject real-time mobile scenarios to test alerts, leak detection, and trace correlation</p>
+              <div className="text-xs font-semibold text-slate-800">Scenario simulator for recorded examples</div>
+              <p className="text-xs text-slate-500">These buttons write synthetic spikes into a recorded example so alerts can be exercised. They do not read a phone, and they stay off while a device or capture replay is active.</p>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <button
                   type="button"
