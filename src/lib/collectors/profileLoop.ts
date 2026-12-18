@@ -780,6 +780,8 @@ async function readAndroidSample(
     prevNetRxBytes: prev.rx,
     prevNetTxBytes: prev.tx,
     spanProcStat: sections.CPU0 ?? null,
+    detailRead: Boolean(detail),
+    extraRead: Boolean(extra),
     spanAppStat: null,
     spanMs: null,
     uidIo: sections.UIDIO ?? '',
@@ -817,6 +819,8 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
     if (raw.appElapsedMs == null) raw.appElapsedMs = raw.spanMs ?? null;
   }
   const parsed = parseAndroidSample(raw);
+  if (raw.detailRead === false) parsed.warnings.push('The process and frame dump did not return, so FPS, screen, and threads can stay empty for this sample');
+  if (raw.extraRead === false) parsed.warnings.push('The thermal, network, and frame-stat dump did not return for this sample');
   const ticks = parseAppCpuTicks(raw.appStat ?? '');
   if (Object.keys(ticks).length > 0) {
     job.prevAppTicks = ticks;
@@ -1857,6 +1861,23 @@ export async function startReplayProfile(input: ProfileStartRequest = {}): Promi
   return requireStore().readSession(session.sessionId) ?? session;
 }
 
+export function resetCollectorBaselines(sessionId: string): void {
+  const job = jobs.get(sessionId);
+  if (!job) return;
+  job.prevProcStat = null;
+  job.prevAppTicks = null;
+  job.prevAppSampleAt = null;
+  job.prevNetRx = null;
+  job.prevNetTx = null;
+  job.prevReadBytes = null;
+  job.prevWriteBytes = null;
+  job.prevReadOps = null;
+  job.prevWriteOps = null;
+  job.prevGpuBusy = null;
+  job.prevGpuTotal = null;
+  job.samplesTaken = 0;
+}
+
 export async function pauseProfile(sessionId: string): Promise<SessionData> {
   return withCollectorLock(sessionId, async () => {
     const session = requireStore().readSession(sessionId);
@@ -1922,6 +1943,7 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
     jobs.set(sessionId, job);
     arm(job);
   }
+  if (existing.metrics.length === 0) resetCollectorBaselines(sessionId);
   job.paused = false;
   return withCollectorLock(sessionId, async () => {
     const session = requireStore().readSession(sessionId);

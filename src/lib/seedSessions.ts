@@ -33,22 +33,7 @@ export const DEFAULT_SETTINGS: TelemetrySettings = {
     errorRateWarnPct: 2,
     errorRateCritPct: 5,
   },
-  auditLog: [
-    {
-      id: 'AUD_001',
-      timestamp: '2026-12-17T09:58:00Z',
-      action: 'DEVICE_AUTHORIZED',
-      actor: 'developer@local',
-      detail: 'USB ADB authorization verified for Pixel 9 Pro (DEVICE_ANDROID_01)',
-    },
-    {
-      id: 'AUD_002',
-      timestamp: '2026-12-17T10:00:00Z',
-      action: 'SESSION_STARTED',
-      actor: 'developer@local',
-      detail: 'Started Standard (1000ms) monitoring on com.finbank.mobile v5.2.0',
-    },
-  ],
+  auditLog: [],
 };
 
 export const SEED_DEVICES: DeviceInfo[] = [

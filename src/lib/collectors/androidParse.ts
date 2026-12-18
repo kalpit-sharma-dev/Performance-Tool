@@ -39,6 +39,10 @@ export interface AndroidRawSample {
   appElapsedMs?: number | null;
   /** /proc/stat captured at the start of this sample, used when no earlier sample exists. */
   spanProcStat?: string | null;
+  /** False when the optional process/frame shell returned no marked sections. */
+  detailRead?: boolean;
+  /** False when the optional thermal/network/frame-stat shell returned no marked sections. */
+  extraRead?: boolean;
   /** App `/proc/<pid>/stat` lines captured at the start of this sample. */
   spanAppStat?: string | null;
   /** Milliseconds between the start and end snapshots inside this sample. */
@@ -984,8 +988,8 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       privateMemoryMb: memory.privateDirtyMb,
       dalvikMemoryMb: memory.javaMb,
       nativeMemoryMb: memory.nativeMb,
-      heapUsedMb: memory.heapUsedMb ?? memory.javaMb,
-      heapAllocatedMb: memory.heapAllocatedMb ?? memory.javaMb,
+      heapUsedMb: memory.heapUsedMb,
+      heapAllocatedMb: memory.heapAllocatedMb,
       gcCount: memory.gcCount,
       gcPauseMs: memory.gcPauseMs,
       fps: gfx.fps,

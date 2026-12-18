@@ -297,9 +297,8 @@ export default function App() {
         });
         const buttons = page ? [...page.querySelectorAll('button')].filter((button) => button.closest('[data-page]') === page) : [];
         const tabs = buttons.filter((button) => button.getAttribute('role') === 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
-        const controls = buttons.filter((button) => button.getAttribute('role') !== 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
         let clicked = 0;
-        for (const button of [...tabs, ...controls.slice(0, 8)]) {
+        for (const button of tabs) {
           if (cancelled) return;
           const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
           const clickStarted = performance.now();
@@ -923,6 +922,14 @@ export default function App() {
           ) : sessions.length === 0 ? (
             activeTab === 'live' ? (
               <DeviceConnectPanel samplingMode={settings.samplingMode} captureMode={captureMode} onCaptureMode={setCaptureMode} onSessionReady={adoptMeasuredSession} />
+            ) : activeTab === 'settings' ? (
+              <SettingsDevicesView
+                devices={deviceMatrix}
+                session={null}
+                settings={settings}
+                onSaveSettings={handleSaveSettings}
+                onApplyRetention={handleApplyRetention}
+              />
             ) : (
               <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600 space-y-3">
                 <p>No sessions yet. The phone can already be connected. Start the profile from Live Monitor.</p>

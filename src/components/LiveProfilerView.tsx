@@ -89,7 +89,7 @@ const SERIES_CONFIG: SeriesMeta[] = [
   { key: 'signalDbm', label: 'Signal dBm', unit: 'dBm', group: 'Network', color: '#BE123C', maxScale: 0, info: 'Wi-Fi RSSI, or cellular RSRP/RSSI. More negative is a weaker signal.' },
   { key: 'diskReadKb', label: 'Disk read KB/s', unit: 'KB/s', group: 'Network', color: '#B45309', maxScale: 4000, info: 'App storage read rate. Uses /proc/pid/io, or /proc/uid_io/stats when the process file is denied.' },
   { key: 'diskWriteKb', label: 'Disk write KB/s', unit: 'KB/s', group: 'Network', color: '#78350F', maxScale: 4000, info: 'App storage write rate. Uses /proc/pid/io, or /proc/uid_io/stats when the process file is denied.' },
-  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Left empty. Android does not report an app energy score. Device power mW is current times voltage from the battery.' },
+  { key: 'energyScore', label: 'Energy Score', unit: 'pts', group: 'Energy', color: '#16A34A', maxScale: 900, info: 'Android leaves this empty. On iPhone it is the powerScore from the sysmon process snapshot when that field is present. Device power mW is current times voltage from the battery.' },
   { key: 'batteryPercent', label: 'Battery %', unit: '%', group: 'Energy', color: '#15803D', maxScale: 100, info: 'Battery level reported by the device' },
   { key: 'batteryTempC', label: 'Battery °C', unit: '°C', group: 'Energy', color: '#EA580C', maxScale: 60, info: 'Battery temperature' },
   { key: 'batteryCurrentMa', label: 'Battery current mA', unit: 'mA', group: 'Energy', color: '#166534', maxScale: 2000, info: 'Signed current from dumpsys battery or the power supply. Negative means the battery is discharging.' },
@@ -335,11 +335,11 @@ export function LiveProfilerView({
     return true;
   });
   const [showNewSession, setShowNewSession] = useState(false);
-  const [newName, setNewName] = useState('Pre-Release Regression Trace');
-  const [newDeviceId, setNewDeviceId] = useState(connectedDevices[0]?.deviceId ?? '');
-  const [newAppName, setNewAppName] = useState('FinBank Mobile');
-  const [newPkg, setNewPkg] = useState('com.finbank.mobile');
-  const [newVersion, setNewVersion] = useState('5.2.1');
+  const [newName, setNewName] = useState(session.name);
+  const [newDeviceId, setNewDeviceId] = useState(connectedDevices[0]?.deviceId ?? session.device.deviceId);
+  const [newAppName, setNewAppName] = useState(session.application.appName);
+  const [newPkg, setNewPkg] = useState(session.application.packageName);
+  const [newVersion, setNewVersion] = useState(session.application.version);
   const [newCategories, setNewCategories] = useState<string[]>(AVAILABLE_CATEGORIES);
   const [consentChecked, setConsentChecked] = useState(false);
 
@@ -708,13 +708,13 @@ export function LiveProfilerView({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!consentChecked) return;
+            if (!consentChecked || !newPkg.trim() || !newAppName.trim()) return;
             const started = await onCreateSession({
-              name: newName.trim() || 'Authorized Profiling Session',
+              name: newName.trim() || 'Device profile',
               deviceId: newDeviceId,
-              appName: newAppName.trim() || 'FinBank Mobile',
-              packageName: newPkg.trim() || 'com.finbank.mobile',
-              version: newVersion.trim() || '5.2.1',
+              appName: newAppName.trim(),
+              packageName: newPkg.trim(),
+              version: newVersion.trim(),
               categories: newCategories,
               authorizedConsent: consentChecked,
             });

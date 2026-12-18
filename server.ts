@@ -27,6 +27,7 @@ import {
   isProfiling,
   listAndroidPackages,
   pauseProfile,
+  resetCollectorBaselines,
   resumeProfile,
   scanHostDevices,
   selfTestProfile,
@@ -271,6 +272,7 @@ function readSettingsFromDisk(): TelemetrySettings {
   try {
     const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8')) as TelemetrySettings;
     parsed.scoreWeights ??= DEFAULT_SETTINGS.scoreWeights;
+    parsed.auditLog = (parsed.auditLog ?? []).filter((entry) => entry.id !== 'AUD_001' && entry.id !== 'AUD_002');
     return parsed;
   } catch {
     return DEFAULT_SETTINGS;
@@ -335,7 +337,6 @@ async function startServer(): Promise<void> {
     res.json({
       ok: result.sample.ok,
       frames: result.frames,
-      sample: result.sample.ok ? result.sample.point : null,
       warnings: result.sample.warnings,
     });
   });
@@ -521,7 +522,12 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Session not found' });
       return;
     }
-    res.json(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
+    const session = JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
+    if (session.collectionSource !== 'adb' && session.collectionSource !== 'ios' && session.collectionSource !== 'sdk-ingest') {
+      res.status(404).json({ error: 'Session not found' });
+      return;
+    }
+    res.json(session);
   });
 
   app.post('/api/sessions', async (req, res) => {
@@ -537,6 +543,16 @@ async function startServer(): Promise<void> {
     try {
       await withCollectorLock(body.sessionId, async () => {
         const disk = readSessionFile(body.sessionId);
+        if (!disk && (body.collectionSource === 'adb' || body.collectionSource === 'ios')) {
+          throw new Error('Device sessions are created by starting a profile.');
+        }
+        if (disk && (disk.collectionSource === 'adb' || disk.collectionSource === 'ios')) {
+          const clearing = Array.isArray(body.metrics) && body.metrics.length === 0 && !isProfiling(body.sessionId);
+          body.collectionSource = disk.collectionSource;
+          body.collector = disk.collector;
+          if (clearing) resetCollectorBaselines(body.sessionId);
+          else body.metrics = disk.metrics;
+        }
         if (disk) {
           body.attachments = mergeById(disk.attachments ?? [], body.attachments ?? []);
           body.apis = mergeById(disk.apis ?? [], body.apis ?? []);
@@ -565,7 +581,8 @@ async function startServer(): Promise<void> {
         writeSessionToDisk(body);
       });
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not save session' });
+      const message = error instanceof Error ? error.message : 'Could not save session';
+      res.status(message === 'Device sessions are created by starting a profile.' ? 400 : 500).json({ error: message });
       return;
     }
     res.json({ saved: true, sessionId: body.sessionId });

@@ -90,7 +90,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <span className="mx-2 text-slate-300">·</span>
             {session.collector
               ? `Collector ${session.collector.transport} · last sample ${session.collector.lastSampleDurationMs ?? '—'} ms · ${session.collector.overheadNote}`
-              : `Recorded example · overhead field ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB`}
+              : 'No device collector on this session'}
           </p>
         </div>
         <div className="flex items-center gap-2">

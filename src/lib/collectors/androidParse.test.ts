@@ -339,13 +339,14 @@ test('missing thermal status and heap columns stay empty', () => {
   raw.thermal = 'Temperature{mValue=41.0, mType=CPU, mName=cpu-0}';
   raw.meminfo = raw.meminfo
     .split('\n')
-    .filter((line) => !/Dalvik Heap|Java Heap/.test(line) || /PSS/.test(line))
+    .filter((line) => !/^\s*(Dalvik Heap|Java Heap)\s+[\d,]/.test(line))
     .join('\n');
   const parsed = parseAndroidSample(raw);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   assert.equal(parsed.point.thermalState, null);
   assert.equal(parsed.point.energyScore, null);
+  assert.ok((parsed.point.dalvikMemoryMb ?? 0) > 0);
   assert.equal(parsed.point.heapUsedMb, null);
   assert.equal(parsed.point.heapAllocatedMb, null);
 });

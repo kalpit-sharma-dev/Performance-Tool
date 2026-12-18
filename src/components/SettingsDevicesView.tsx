@@ -5,7 +5,7 @@ import type { DeviceInfo, SessionData, TelemetrySettings } from '../lib/types';
 
 interface SettingsDevicesViewProps {
   devices: DeviceInfo[];
-  session: SessionData;
+  session: SessionData | null;
   settings: TelemetrySettings;
   onSaveSettings: (next: TelemetrySettings) => void;
   onApplyRetention: (retentionDays: number) => Promise<{ purgedIds: string[]; keptCount: number }>;
@@ -37,9 +37,11 @@ export function SettingsDevicesView({
     setTimeout(() => setSavedFlag(false), 2500);
   };
 
-  const curlExample = `curl -X POST http://localhost:3000/api/ingest \\
+  const curlExample = session
+    ? `curl -X POST http://localhost:3000/api/ingest \\
   -H "Content-Type: application/json" \\
-  -d '{"sessionId":"${session.sessionId}","log":{"level":"INFO","module":"App","message":"screen opened"}}'`;
+  -d '{"sessionId":"${session.sessionId}","log":{"level":"INFO","module":"App","message":"screen opened"}}'`
+    : 'Start a device profile before posting app logs. The session id is created with that profile.';
 
   const copyCurl = () => {
     navigator.clipboard?.writeText(curlExample);
