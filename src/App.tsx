@@ -29,6 +29,7 @@ import { SessionsCompareView } from './components/SessionsCompareView';
 import { SettingsDevicesView } from './components/SettingsDevicesView';
 import { TracesJourneysView } from './components/TracesJourneysView';
 import { isSafeTourControl } from './lib/collectors/uiExplore';
+import { TimeSeriesChart } from './components/TimeSeriesChart';
 import type { AutoTourStep } from './lib/types';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
 import { evaluatePointAlerts, filterSessionsByRetention, sanitizeTelemetryText } from './lib/analytics';
@@ -307,8 +308,15 @@ export default function App() {
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const run = async () => {
       const steps: AutoTourStep[] = [];
+      try {
+      for (let wait = 0; wait < 40 && !cancelled; wait += 1) {
+        const current = sessionsRef.current.find((session) => session.sessionId === activeSessionId);
+        if ((current?.metrics.length ?? 0) >= 3) break;
+        await sleep(250);
+      }
       for (const item of NAV_ITEMS) {
         if (cancelled) return;
+        if (item.id === 'live') continue;
         const started = performance.now();
         setActiveTab(item.id);
         let page: Element | null = null;
@@ -325,7 +333,7 @@ export default function App() {
           ok: Boolean(page),
           detail: page ? `Shown in ${renderMs} ms.` : 'The screen did not render.',
         });
-        const buttons = page ? [...page.querySelectorAll('button')] : [];
+        const buttons = page ? [...page.querySelectorAll('button')].filter((button) => button.closest('[data-page]') === page) : [];
         const tabs = buttons.filter((button) => button.getAttribute('role') === 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
         const controls = buttons.filter((button) => button.getAttribute('role') !== 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
         let clicked = 0;
@@ -333,7 +341,18 @@ export default function App() {
           if (cancelled) return;
           const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
           const clickStarted = performance.now();
-          button.click();
+          try {
+            button.click();
+          } catch {
+            steps.push({
+              screen: item.label,
+              action: `click ${label}`,
+              durationMs: Math.round(performance.now() - clickStarted),
+              ok: false,
+              detail: `${label} threw while the tour clicked it.`,
+            });
+            continue;
+          }
           const clickMs = Math.round(performance.now() - clickStarted);
           clicked += 1;
           await sleep(button.getAttribute('role') === 'tab' ? 180 : 120);
@@ -348,8 +367,10 @@ export default function App() {
         const openStep = steps.find((step) => step.screen === item.label && step.action === `open ${item.label}`);
         if (openStep && page) openStep.detail = `Shown in ${renderMs} ms. Exercised ${clicked} control${clicked === 1 ? '' : 's'}.`;
       }
+      } finally {
+        if (!cancelled) setActiveTab('live');
+      }
       if (cancelled) return;
-      setActiveTab('live');
       try {
         const res = await fetch(`/api/sessions/${activeSessionId}/auto-tour`, {
           method: 'POST',
@@ -357,7 +378,11 @@ export default function App() {
           body: JSON.stringify({ steps }),
         });
         const body = (await res.json()) as SessionData & { error?: string };
-        if (res.ok) setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+        if (res.ok) {
+          setSessions((prev) =>
+            prev.map((session) => (session.sessionId === body.sessionId ? { ...session, autoTour: body.autoTour } : session))
+          );
+        }
       } catch {
         setStreamNotice('The screen tour finished, but the results were not saved.');
       }
@@ -966,6 +991,30 @@ export default function App() {
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {isStreaming && captureMode === 'auto' && activeTab !== 'live' && activeSession && (
+          <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+            <div className="mx-auto max-w-[1440px]">
+              <p className="text-xs font-semibold text-slate-900">
+                Live capture is running · {activeSession.metrics.length} sample{activeSession.metrics.length === 1 ? '' : 's'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">The automatic tour is visiting the other screens. The graph keeps the samples that have arrived.</p>
+              <div className="mt-2">
+                <TimeSeriesChart
+                  title="Live capture"
+                  unit="mixed"
+                  independentScale
+                  offsets={activeSession.metrics.map((point) => point.offsetMs)}
+                  series={[
+                    { label: 'App CPU', color: '#2563EB', values: activeSession.metrics.map((point) => point.appCpuPercent) },
+                    { label: 'Memory', color: '#7C3AED', values: activeSession.metrics.map((point) => point.appMemoryMb) },
+                    { label: 'FPS', color: '#059669', values: activeSession.metrics.map((point) => point.fps) },
+                  ]}
+                />
+              </div>
+            </div>
           </div>
         )}
 

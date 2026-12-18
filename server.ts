@@ -391,10 +391,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/profile/mode', (req, res) => {
+  app.post('/api/profile/mode', async (req, res) => {
     try {
       const mode = req.body?.captureMode === 'auto' ? 'auto' : 'manual';
-      res.json(setCaptureMode(String(req.body?.sessionId ?? ''), mode));
+      res.json(await setCaptureMode(String(req.body?.sessionId ?? ''), mode));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Could not change capture mode' });
     }

@@ -106,5 +106,5 @@ export function parseVisibleViews(xml: string, packageName: string): VisibleView
 export function isSafeTourControl(label: string): boolean {
   const text = label.replace(/\s+/g, ' ').trim();
   if (!text) return false;
-  return !/delete|clear|stop|save session|pause|sign out|log out|retention|purge|replay|start device|start live|resume live|load session|open live|push sample|save thresholds|^manual$|^auto$|^confirm$|^active$/i.test(text);
+  return !/delete|clear|stop|save session|pause|sign out|log out|retention|purge|replay|start device|start live|resume live|load session|open live|push sample|save thresholds|export|download|print|pdf|zip|\baes\b|\bcsv\b|\bhtml\b|\bjson\b|encrypt|^manual$|^auto$|^confirm$|^active$/i.test(text);
 }

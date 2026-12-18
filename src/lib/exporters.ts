@@ -560,6 +560,16 @@ export async function buildZipDiagnosticBundle(session: SessionData, compareWith
   return zip.generateAsync({ type: 'blob' });
 }
 
+/** Base64 without spreading the whole buffer into one call, which overflows on a large session. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 8192;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
 export async function encryptSessionJson(plainJson: string, passphrase: string): Promise<string> {
   const enc = new TextEncoder();
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -573,7 +583,7 @@ export async function encryptSessionJson(plainJson: string, passphrase: string):
     ['encrypt']
   );
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, enc.encode(plainJson));
-  const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  const toB64 = bytesToBase64;
   return JSON.stringify(
     {
       format: 'mpidp-aes-gcm-v1',

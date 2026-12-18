@@ -1857,14 +1857,16 @@ export async function pauseProfile(sessionId: string): Promise<SessionData> {
   });
 }
 
-export function setCaptureMode(sessionId: string, mode: 'manual' | 'auto'): SessionData {
-  const session = requireStore().readSession(sessionId);
-  if (!session) throw new Error('Session not found');
-  session.captureMode = mode;
-  requireStore().writeSession(session);
-  const job = jobs.get(sessionId);
-  if (job) job.captureMode = mode;
-  return session;
+export async function setCaptureMode(sessionId: string, mode: 'manual' | 'auto'): Promise<SessionData> {
+  return withCollectorLock(sessionId, async () => {
+    const session = requireStore().readSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    session.captureMode = mode;
+    requireStore().writeSession(session);
+    const job = jobs.get(sessionId);
+    if (job) job.captureMode = mode;
+    return requireStore().readSession(sessionId) ?? session;
+  });
 }
 
 export async function resumeProfile(sessionId: string): Promise<SessionData> {

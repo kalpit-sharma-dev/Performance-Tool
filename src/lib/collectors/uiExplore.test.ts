@@ -55,4 +55,8 @@ test('the screen tour skips controls that stop or erase the capture', () => {
   assert.equal(isSafeTourControl('Push Sample'), false);
   assert.equal(isSafeTourControl('Auto'), false);
   assert.equal(isSafeTourControl('Manual'), false);
+  assert.equal(isSafeTourControl('AES'), false);
+  assert.equal(isSafeTourControl('JSON'), false);
+  assert.equal(isSafeTourControl('Print / PDF'), false);
+  assert.equal(isSafeTourControl('CPU'), true);
 });
