@@ -297,8 +297,13 @@ export default function App() {
         });
         const buttons = page ? [...page.querySelectorAll('button')].filter((button) => button.closest('[data-page]') === page) : [];
         const tabs = buttons.filter((button) => button.getAttribute('role') === 'tab' && isSafeTourControl(button.textContent ?? '') && !button.disabled);
+        const controls = buttons.filter((button) => {
+          if (button.getAttribute('role') === 'tab' || button.disabled) return false;
+          const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim();
+          return label.length > 0 && label.length <= 48 && isSafeTourControl(label);
+        });
         let clicked = 0;
-        for (const button of tabs) {
+        for (const button of [...tabs, ...controls.slice(0, 8)]) {
           if (cancelled) return;
           const label = (button.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
           const clickStarted = performance.now();

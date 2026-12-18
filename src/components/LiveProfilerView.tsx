@@ -621,7 +621,14 @@ export function LiveProfilerView({
           )}
           <button
             type="button"
-            onClick={() => setShowNewSession((s) => !s)}
+            onClick={() => {
+              setNewName(session.name);
+              setNewDeviceId(connectedDevices[0]?.deviceId ?? session.device.deviceId);
+              setNewAppName(session.application.appName);
+              setNewPkg(session.application.packageName);
+              setNewVersion(session.application.version);
+              setShowNewSession((open) => !open);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5 text-blue-600" />

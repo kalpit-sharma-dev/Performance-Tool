@@ -38,7 +38,7 @@ Lists third-party packages on an Android serial via `adb shell pm`. `400` when t
 
 `GET /api/profile/self-test`
 
-Runs the parser on the first recorded capture frame and returns `ok`, `frames`, `sample`, and `warnings`. No phone is required.
+Runs the parser on the first recorded capture frame and returns `ok`, `frames`, and `warnings`. It does not return the parsed numbers. No phone is required.
 
 `POST /api/profile/replay`
 

@@ -53,6 +53,7 @@ test('the screen tour skips controls that stop or erase the capture', () => {
   assert.equal(isSafeTourControl('Open Live Profiler'), false);
   assert.equal(isSafeTourControl('Apply 30d Retention Policy'), false);
   assert.equal(isSafeTourControl('Push Sample'), false);
+  assert.equal(isSafeTourControl('New Session'), false);
   assert.equal(isSafeTourControl('Auto'), false);
   assert.equal(isSafeTourControl('Manual'), false);
   assert.equal(isSafeTourControl('AES'), false);
