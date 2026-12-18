@@ -221,7 +221,11 @@ export function appProcessLines(packageName: string): string[] {
   ];
 }
 
-/** Memory and battery. These finish on their own so a later dump cannot drop the chart. */
+/**
+ * PSS, resident RAM, device RAM, battery, per-core CPU, and app CPU.
+ * Two /proc/stat reads make a core delta inside this sample. dumpsys cpuinfo
+ * supplies app CPU when the shell cannot see the app's /proc entries.
+ */
 export function androidCoreScript(packageName: string): string {
   const pkg = assertPackageName(packageName);
   return [
@@ -233,17 +237,20 @@ export function androidCoreScript(packageName: string): string {
     'dumpsys battery',
     'echo "current now: $(cat /sys/class/power_supply/battery/current_now 2>/dev/null)"',
     'echo "voltage_now: $(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)"',
-    'echo ---PROCSTAT---',
+    'echo ---CPU0---',
     'cat /proc/stat',
+    'sleep 0.25',
+    'echo ---CPU1---',
+    'cat /proc/stat',
+    'echo ---CPUINFO---',
+    'dumpsys cpuinfo',
   ].join('\n');
 }
 
-/** CPU, frames, and the app pid. A failure here still leaves the memory and battery sample. */
+/** Frames and the app pid. A failure here still leaves CPU, cores, PSS, and RAM. */
 export function androidDetailScript(packageName: string): string {
   const pkg = assertPackageName(packageName);
   return [
-    'echo ---CPUINFO---',
-    'dumpsys cpuinfo',
     'echo ---GFXINFO---',
     `dumpsys gfxinfo ${pkg}`,
     'echo ---ACTIVITY---',
@@ -295,19 +302,17 @@ export function launchCpuScript(packageName: string): string {
   return [
     'echo ---STAT1---',
     'cat /proc/stat',
-    'echo ---APP1---',
-    ...lines,
-    'sleep 0.3',
+    'sleep 0.25',
     'echo ---STAT2---',
     'cat /proc/stat',
-    'echo ---APP2---',
-    ...lines,
     'echo ---CPUINFO---',
     'dumpsys cpuinfo',
     'echo ---HOST---',
     'echo "DEVTHREADS:$(ps -A -T 2>/dev/null | wc -l)"',
     'clk=$(getconf CLK_TCK 2>/dev/null)',
     'echo "CLK:${clk:-100}"',
+    'echo ---APP2---',
+    ...lines,
   ].join('\n');
 }
 
@@ -735,7 +740,7 @@ async function readAndroidSample(
   intervalMs: number,
   prev: { proc: string | null; rx: number | null; tx: number | null }
 ): Promise<AndroidRawSample> {
-  const core = await adbShell(serial, androidCoreScript(packageName), 6000);
+  const core = await adbShell(serial, androidCoreScript(packageName), 12000);
   const detail = await optionalAdbShell(serial, androidDetailScript(packageName), 6000);
   const extra = await optionalAdbShell(serial, androidExtraScript(packageName), 7000);
   const sections = splitMarkedSections(`\n${core}\n${detail}\n${extra}`);
@@ -758,7 +763,7 @@ async function readAndroidSample(
     battery: sections.BATTERY ?? '',
     activity: sections.ACTIVITY ?? '',
     thermal: sections.THERMAL ?? '',
-    procStat: sections.PROCSTAT || '',
+    procStat: sections.CPU1 || sections.PROCSTAT || '',
     prevProcStat: prev.proc,
     appStat: proc,
     clkTck: Number(proc.match(/CLK:(\d+)/)?.[1] ?? 100),
@@ -774,7 +779,7 @@ async function readAndroidSample(
     netTxBytes: net ? Number(net[2]) : netstats ? netstats.tx : null,
     prevNetRxBytes: prev.rx,
     prevNetTxBytes: prev.tx,
-    spanProcStat: null,
+    spanProcStat: sections.CPU0 ?? null,
     spanAppStat: null,
     spanMs: null,
     uidIo: sections.UIDIO ?? '',

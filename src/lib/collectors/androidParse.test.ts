@@ -453,18 +453,41 @@ test('the live sample reads memory and battery before the slow dumps', () => {
   assert.equal(script.includes('/proc/[0-9]*'), false);
   assert.ok(script.indexOf('---MEMINFO---') > 0);
   assert.ok(script.indexOf('---MEMINFO---') < script.indexOf('---BATTERY---'));
-  assert.equal(script.includes('cpuinfo'), false);
+  assert.ok(script.indexOf('---BATTERY---') < script.indexOf('---CPU0---'));
+  assert.ok(script.indexOf('---CPU0---') < script.indexOf('---CPU1---'));
+  assert.ok(script.indexOf('---CPU1---') < script.indexOf('dumpsys cpuinfo'));
   assert.equal(script.includes('framestats'), false);
   assert.equal(script.includes('netstats'), false);
   const detail = joinShellScript(androidDetailScript('com.hdfcbank.mb'));
   assert.equal(detail.includes('/proc/[0-9]*'), false);
   assert.ok(detail.includes('pidof com.hdfcbank.mb'));
-  assert.ok(detail.includes('dumpsys cpuinfo'));
+  assert.equal(detail.includes('dumpsys cpuinfo'), false);
   assert.equal(detail.includes('framestats'), false);
   const extra = joinShellScript(androidExtraScript('com.hdfcbank.mb'));
   assert.ok(extra.includes('framestats'));
   assert.ok(extra.includes('---GFXFRAMES---'));
-  assert.equal(launchCpuScript('com.hdfcbank.mb').includes('/proc/[0-9]*'), false);
+  const launch = launchCpuScript('com.hdfcbank.mb');
+  assert.equal(launch.includes('/proc/[0-9]*'), false);
+  assert.ok(launch.indexOf('dumpsys cpuinfo') < launch.indexOf('pidof com.hdfcbank.mb'));
+});
+
+test('one phone sample keeps app CPU, cores, PSS, and resident RAM', () => {
+  const raw = buildReplaySample(0);
+  raw.cpuinfo = `8.5% 100/${raw.packageName}: 8% user + 0.5% kernel\n22% TOTAL: 10% user + 12% kernel`;
+  raw.prevAppTicks = null;
+  raw.appStat = '';
+  raw.appElapsedMs = null;
+  raw.prevProcStat = 'cpu 100 0 0 900 0 0 0 0\ncpu0 40 0 0 460 0 0 0 0\ncpu1 60 0 0 440 0 0 0 0\n';
+  raw.procStat = 'cpu 180 0 0 920 0 0 0 0\ncpu0 90 0 0 470 0 0 0 0\ncpu1 90 0 0 450 0 0 0 0\n';
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.appCpuPercent, 8.5);
+  assert.equal(parsed.point.deviceCpuPercent, 80);
+  assert.equal(parsed.point.perCoreCpuPercent?.length, 2);
+  assert.ok((parsed.point.appMemoryMb ?? 0) > 0);
+  assert.ok((parsed.point.residentMemoryMb ?? 0) > (parsed.point.appMemoryMb ?? 0));
+  assert.ok((parsed.point.deviceMemoryMb ?? 0) > 0);
 });
 
 test('launch CPU uses dumpsys when the process list is hidden', () => {
