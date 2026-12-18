@@ -6,7 +6,6 @@ import {
   Cpu,
   Download,
   FileCode,
-  Play,
   RotateCcw,
   Terminal,
   Zap,
@@ -15,7 +14,6 @@ import { triggerDownload } from '../lib/exporters';
 import {
   executePerfettoSql,
   exportPerfettoChromeTraceJson,
-  generatePerfettoTraceForScenario,
   PERFETTO_SQL_PRESETS,
 } from '../lib/perfetto';
 import type {
@@ -41,22 +39,12 @@ type SelectedEntity =
   | { kind: 'ipc'; item: PerfettoIpcTransaction }
   | null;
 
-const SCENARIOS: PerfettoTraceData['scenario'][] = [
-  'All Scenarios (Full Capture)',
-  'Cold Launch & SDK Init',
-  'UI Jank & 120Hz VSync',
-  'Memory Leak & heapprofd / VM',
-  'ANR / Watchdog Lock',
-  'Battery & Thermal Rails',
-];
-
 function PerfettoTraceCanvas({
   session,
   trace,
   onUpdatePerfettoTrace,
 }: PerfettoProfilerViewProps & { trace: PerfettoTraceData }) {
 
-  const [scenario, setScenario] = useState<PerfettoTraceData['scenario']>(trace.scenario);
   const [zoomUs, setZoomUs] = useState<[number, number]>([0, trace.durationUs]);
   const [dragStartUs, setDragStartUs] = useState<number | null>(null);
   const [dragCurrUs, setDragCurrUs] = useState<number | null>(null);
@@ -86,21 +74,6 @@ function PerfettoTraceCanvas({
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  const handleCaptureScenarioTrace = () => {
-    const next = generatePerfettoTraceForScenario(
-      session.device,
-      scenario,
-      session.application.packageName,
-      session.application.version
-    );
-    onUpdatePerfettoTrace(next);
-    setZoomUs([0, next.durationUs]);
-    setAreaSelectionUs(null);
-    setSelectedEntity(next.threadSlices[0] ? { kind: 'slice', item: next.threadSlices[0] } : null);
-    setSqlResult(executePerfettoSql(next, sqlInput));
-    setCaptureMsg(`Built an illustrative ${next.engine} model (${next.scenario}). This is not a capture from the phone.`);
   };
 
   const handleExportChromeJson = () => {
@@ -178,35 +151,12 @@ function PerfettoTraceCanvas({
             Perfetto &amp; OS System Trace Profiler ({session.device.osName})
           </h1>
           <p className="mt-1 text-xs text-slate-500 font-mono">
-            Illustrative model · Engine: {trace.engine} · Probes: {trace.probesEnabled.slice(0, 4).join(', ')}
+            Stored timeline · Engine: {trace.engine} · Probes: {trace.probesEnabled.slice(0, 4).join(', ')}
             {trace.probesEnabled.length > 4 ? ` +${trace.probesEnabled.length - 4}` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="perfetto-scenario-select" className="sr-only">Perfetto profiling scenario</label>
-          <select
-            id="perfetto-scenario-select"
-            value={scenario}
-            onChange={(e) => setScenario(e.target.value as PerfettoTraceData['scenario'])}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
-          >
-            {SCENARIOS.map((sc) => (
-              <option key={sc} value={sc}>
-                {sc}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={handleCaptureScenarioTrace}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-          >
-            <Play className="h-3.5 w-3.5" />
-            Build illustrative model
-          </button>
-
           <button
             type="button"
             onClick={handleExportChromeJson}
@@ -804,26 +754,9 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
         <div className="border-b border-slate-200 pb-4">
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Perfetto &amp; OS System Trace Profiler</h1>
           <p className="mt-1 text-xs text-slate-500">
-            This session has no stored system trace. A USB Android profile can save a .pftrace file from Live Monitor. The button below builds an illustrative timeline for the UI. It is not a capture from the phone.
+            This session has no parsed system trace. Start a USB Android profile and capture a trace from Live Monitor. The .pftrace file is saved with the session and opens in the Perfetto UI.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onUpdatePerfettoTrace(
-              generatePerfettoTraceForScenario(
-                session.device,
-                'All Scenarios (Full Capture)',
-                session.application.packageName,
-                session.application.version
-              )
-            )
-          }
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-        >
-          <Play className="h-3.5 w-3.5" />
-          Build illustrative model
-        </button>
       </div>
     );
   }

@@ -348,13 +348,12 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
         </div>
       </div>
 
-      {/* SDK Initialization & Resource Budgets (Lookout, RASP, BioCatch, AEM) */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">SDK Initialization &amp; Runtime Resource Budgets</h2>
             <p className="text-xs text-slate-500">
-              Monitoring third-party SDK overhead against target SLAs (Lookout, RASP, BioCatch, AEM Content)
+              Rows appear when the session includes SDK timings posted by the app. USB profiling does not invent per-SDK CPU or memory.
             </p>
           </div>
           <button
@@ -381,6 +380,11 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {sdkStatuses.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-6 text-slate-500">No SDK timings were posted for this session.</td>
+                </tr>
+              )}
               {sdkStatuses.map(({ sdk, initPass, cpuPass, memoryPass, mainThreadPass, overallStatus }) => (
                 <tr key={sdk.id} className="hover:bg-slate-50">
                   <td className="py-2.5 pr-4 font-medium text-slate-900">

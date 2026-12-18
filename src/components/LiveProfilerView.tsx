@@ -1,17 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
-  Flame,
   Info,
   Pause,
   Play,
   RotateCcw,
   Square,
   Trash2,
-  WifiOff,
-  Zap,
-  AlertOctagon,
-  HardDriveUpload,
   Plus,
   Camera,
   FileCode,
@@ -33,7 +28,6 @@ interface LiveProfilerViewProps {
   onPauseStream: () => void;
   onStopAndSave: () => void;
   onClearSession: () => void;
-  onInjectWorkload: (kind: 'launch' | 'leak' | 'slow_api' | 'ui_freeze' | 'thermal' | 'offline') => void;
   onAddBookmark: (label: string, note: string) => void;
   onChangeSampling: (mode: 'low' | 'standard' | 'deep') => void;
   onCreateSession: (payload: {
@@ -102,7 +96,6 @@ export function LiveProfilerView({
   onPauseStream,
   onStopAndSave,
   onClearSession,
-  onInjectWorkload,
   onAddBookmark,
   onChangeSampling,
   onCreateSession,
@@ -755,64 +748,8 @@ export function LiveProfilerView({
             )}
           </div>
 
-          {/* Workload / Bottleneck Simulator & Bookmark Controls */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-            <div>
-              <div className="text-xs font-semibold text-slate-800">Scenario simulator for recorded examples</div>
-              <p className="text-xs text-slate-500">These buttons write synthetic spikes into a recorded example so alerts can be exercised. They do not read a phone, and they stay off while a device or capture replay is active.</p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('launch')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <Zap className="h-3.5 w-3.5 text-blue-600" />
-                  Simulate App Launch
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('leak')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <HardDriveUpload className="h-3.5 w-3.5 text-amber-600" />
-                  Trigger Memory Leak
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('slow_api')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <AlertOctagon className="h-3.5 w-3.5 text-red-600" />
-                  Slow API Spike
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('ui_freeze')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <AlertOctagon className="h-3.5 w-3.5 text-violet-600" />
-                  UI Freeze / Jank
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('thermal')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <Flame className="h-3.5 w-3.5 text-orange-600" />
-                  Thermal Throttle
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInjectWorkload('offline')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  <WifiOff className="h-3.5 w-3.5 text-slate-600" />
-                  Disconnect Network
-                </button>
-              </div>
-            </div>
-
-            <form onSubmit={handleBookmarkSubmit} className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <form onSubmit={handleBookmarkSubmit} className="flex flex-wrap items-center gap-2">
               <label htmlFor="bookmark-label" className="sr-only">Bookmark label</label>
               <input
                 id="bookmark-label"

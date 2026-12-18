@@ -301,7 +301,7 @@ export function evaluatePointAlerts(
       thresholdValue: 'Thermal nominal',
       relatedScreen: point.activeScreen,
       relatedTraceId: null,
-      suggestedAction: 'Throttle background telemetry flush and reduce high-frequency GPU compositing.',
+      suggestedAction: 'Temperature left the nominal band. These counters do not attribute the heat to a component.',
       acknowledged: false,
     });
   }
@@ -356,7 +356,7 @@ export function correlateIncidentTimeline(
     steps.push({
       offsetMs: slowApi.offsetMs,
       timeLabel: formatOffsetTime(slowApi.offsetMs),
-      event: `${slowApi.method} ${slowApi.endpoint} took ${slowApi.durationMs} ms (HTTP ${slowApi.status})`,
+      event: `${slowApi.method} ${slowApi.endpoint} took ${slowApi.durationMs} ms${slowApi.status == null ? '' : ` (HTTP ${slowApi.status})`}`,
       category: 'api',
     });
   }
@@ -384,19 +384,37 @@ export function correlateIncidentTimeline(
       : 'Frame cadence stayed nominal.',
   ];
 
+  const cpuHot = peakPoint.appCpuPercent >= 70;
+  const janky = worstRender != null && (worstRender.renderJanks > 8 || worstRender.fps < 40);
+  const memGrowthMb = Math.max(0, peakPoint.appMemoryMb - baselineMem);
+  const summaryParts = [
+    cpuHot ? `CPU reached ${peakPoint.appCpuPercent.toFixed(1)}%` : null,
+    memGrowthMb >= 80 ? `memory grew ${memGrowthMb.toFixed(0)} MB` : null,
+    janky ? `${worstRender.renderJanks} janks at ${worstRender.fps.toFixed(0)} FPS` : null,
+    slowApi ? `${slowApi.method} ${slowApi.endpoint} took ${slowApi.durationMs} ms` : null,
+  ].filter((part): part is string => part != null);
+
   const suspectedCause = nearbyErr
-    ? `Suspected root cause: Synchronous payload hydration and main-thread layout inflation triggered by ${slowApi?.endpoint ?? peakPoint.activeScreen} (${nearbyErr.module}: ${nearbyErr.message}).`
-    : `Suspected root cause: Main-thread contention between ${peakPoint.activeScreen} rendering and concurrent SDK/API callbacks.`;
+    ? `A ${nearbyErr.level} log from ${nearbyErr.module} is in this window. The collector does not have a method stack for it.`
+    : slowApi
+      ? `${slowApi.method} ${slowApi.endpoint} is the slowest logged call in this window (${slowApi.durationMs} ms).`
+      : `The samples crossed a threshold on ${peakPoint.activeScreen}. No method stack was captured, so the cause is not identified.`;
+
+  const recommendations = [
+    cpuHot ? `Inspect the main thread while ${peakPoint.activeScreen} is in front. CPU reached ${peakPoint.appCpuPercent.toFixed(1)}%.` : null,
+    janky ? `Open the frame stats for ${worstRender.activeScreen}: ${worstRender.renderJanks} janks at ${worstRender.fps.toFixed(0)} FPS.` : null,
+    memGrowthMb >= 80 ? `Memory is ${memGrowthMb.toFixed(0)} MB above the first sample. This session does not include a heap dump.` : null,
+    slowApi ? `Review ${slowApi.method} ${slowApi.endpoint} (${slowApi.durationMs} ms).` : null,
+  ].filter((part): part is string => part != null);
 
   return {
     id: `INC_${peakPoint.offsetMs}`,
     title: `Correlated Bottleneck on ${peakPoint.activeScreen}`,
     severity: peakPoint.appCpuPercent > 85 || (worstRender?.fps ?? 60) < 25 ? 'critical' : 'warning',
-    summary: `CPU spike, memory allocation surge, and frame jank clustered around ${peakPoint.activeScreen}.`,
+    summary: summaryParts.length > 0 ? `${summaryParts.join('; ')} on ${peakPoint.activeScreen}.` : `Samples on ${peakPoint.activeScreen} crossed a threshold.`,
     measuredFacts,
     suspectedCause,
-    recommendation:
-      'Move JSON deserialization and AEM template inflation to a background dispatcher, paginate dashboard API calls, and release bitmap caches on screen exit.',
+    recommendation: recommendations.join(' ') || 'Review the measured timeline. No further cause was captured.',
     timelineSteps: steps,
   };
 }

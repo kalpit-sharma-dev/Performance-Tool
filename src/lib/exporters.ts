@@ -68,12 +68,12 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
       a.method,
       a.category,
       a.durationMs,
-      a.dnsMs,
-      a.tlsMs,
-      a.ttfbMs,
-      a.status,
-      a.reqBytes,
-      a.resBytes,
+      a.dnsMs ?? '',
+      a.tlsMs ?? '',
+      a.ttfbMs ?? '',
+      a.status ?? '',
+      a.reqBytes ?? '',
+      a.resBytes ?? '',
       a.screen,
       a.traceId,
       a.retryCount,
@@ -299,8 +299,8 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
           <td>${a.method}</td>
           <td>${escapeHtml(a.screen)}</td>
           <td class="mono">${a.durationMs} ms</td>
-          <td class="mono">${a.ttfbMs} ms</td>
-          <td class="mono">${a.status}</td>
+          <td class="mono">${a.ttfbMs == null ? 'N/A' : `${a.ttfbMs} ms`}</td>
+          <td class="mono">${a.status ?? 'N/A'}</td>
         </tr>`).join('')}
       </tbody>
     </table>

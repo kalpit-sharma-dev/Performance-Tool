@@ -138,20 +138,20 @@ export interface ApiTraceRecord {
   timestamp: string;
   offsetMs: number;
   endpoint: string;
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS' | 'UNKNOWN';
   category: 'App Launch' | 'Remote Config' | 'Auth / Login' | 'Backend API' | 'SDK Callback' | 'Dashboard';
   durationMs: number;
-  dnsMs: number;
-  tlsMs: number;
-  ttfbMs: number;
-  status: number;
-  reqBytes: number;
-  resBytes: number;
+  dnsMs: number | null;
+  tlsMs: number | null;
+  ttfbMs: number | null;
+  status: number | null;
+  reqBytes: number | null;
+  resBytes: number | null;
   screen: string;
   traceId: string;
   retryCount: number;
   failureReason: string | null;
-  networkType: NetworkType;
+  networkType: NetworkType | null;
 }
 
 export interface ScreenPerfRecord {

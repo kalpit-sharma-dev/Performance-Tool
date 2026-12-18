@@ -28,7 +28,7 @@ import { TracesJourneysView } from './components/TracesJourneysView';
 import { UiLogsCrashesView } from './components/UiLogsCrashesView';
 import { evaluatePointAlerts, filterSessionsByRetention, sanitizeTelemetryText } from './lib/analytics';
 import { generatePerfettoTraceForScenario } from './lib/perfetto';
-import { DEFAULT_SETTINGS, SEED_DEVICES, SEED_SESSIONS } from './lib/seedSessions';
+import { DEFAULT_SETTINGS, SEED_DEVICES } from './lib/seedSessions';
 import type { DeviceInfo, MetricPoint, PerfettoTraceData, SessionData, TelemetrySettings } from './lib/types';
 
 function ingestPoint(
@@ -100,12 +100,12 @@ const LOCAL_STORAGE_KEY = 'mpidp_sessions_cache_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
-  const [sessions, setSessions] = useState<SessionData[]>(SEED_SESSIONS);
+  const [sessions, setSessions] = useState<SessionData[]>([]);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [deviceNotes, setDeviceNotes] = useState<string[]>([]);
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<TelemetrySettings>(DEFAULT_SETTINGS);
-  const [activeSessionId, setActiveSessionId] = useState<string>(SEED_SESSIONS[0].sessionId);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -122,13 +122,14 @@ export default function App() {
             devices: DeviceInfo[];
             settings: TelemetrySettings;
           };
-          if (!cancelled && Array.isArray(data.sessions) && data.sessions.length > 0) {
-            setSessions(data.sessions);
+          if (!cancelled && Array.isArray(data.sessions)) {
+            const captured = data.sessions.filter((session) => session.collectionSource !== 'recorded-example');
+            setSessions(captured);
             setDevices(data.devices || []);
             setDeviceNotes(Array.isArray((data as { deviceNotes?: string[] }).deviceNotes) ? (data as { deviceNotes?: string[] }).deviceNotes ?? [] : []);
             setSettings(data.settings || DEFAULT_SETTINGS);
-            setActiveSessionId(data.sessions[0].sessionId);
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data.sessions));
+            setActiveSessionId(captured[0]?.sessionId ?? '');
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(captured));
             setLoading(false);
             return;
           }
@@ -141,13 +142,14 @@ export default function App() {
           const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
           if (cached) {
             const parsed = JSON.parse(cached) as SessionData[];
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              setSessions(parsed);
-              setActiveSessionId(parsed[0].sessionId);
+            if (Array.isArray(parsed)) {
+              const captured = parsed.filter((session) => session.collectionSource !== 'recorded-example');
+              setSessions(captured);
+              setActiveSessionId(captured[0]?.sessionId ?? '');
             }
           }
         } catch {
-          // Use seed defaults
+          // Leave the dashboard empty until the API is reachable.
         }
         setLoading(false);
       }
@@ -415,117 +417,6 @@ export default function App() {
             label,
             category: 'user',
             note,
-          },
-        ],
-      };
-    }, true);
-  };
-
-  const handleInjectWorkload = (kind: 'launch' | 'leak' | 'slow_api' | 'ui_freeze' | 'thermal' | 'offline') => {
-    if (activeSession?.collector) {
-      setStreamNotice('Scenario buttons are for recorded examples. A connected or replay session keeps the measured samples.');
-      return;
-    }
-    updateActiveSession((curr) => {
-      const last = curr.metrics[curr.metrics.length - 1];
-      const baseMem = curr.metrics[0]?.appMemoryMb ?? 380;
-      const offsetMs = (last?.offsetMs ?? 0) + curr.samplingIntervalMs;
-      const nowIso = new Date().toISOString();
-
-      let patch: Partial<MetricPoint> = {};
-      let logMsg = '';
-      let logLevel: 'INFO' | 'WARN' | 'ERROR' | 'FATAL' = 'WARN';
-      let screen = last?.activeScreen ?? 'Dashboard';
-
-      if (kind === 'launch') {
-        screen = 'App Launch (NLI)';
-        patch = { appCpuPercent: 215, deviceCpuPercent: curr.device.capabilities.deviceCpu === 'available' ? 480 : null, appMemoryMb: (last?.appMemoryMb ?? 380) + 65, fps: 28, renderJanks: 24, energyScore: 620, activeScreen: screen };
-        logMsg = 'Simulated Cold Launch NLI + SDK initialization burst (Lookout/RASP/BioCatch)';
-      } else if (kind === 'leak') {
-        screen = 'Dashboard';
-        patch = { appCpuPercent: 72, appMemoryMb: (last?.appMemoryMb ?? 420) + 145, dalvikMemoryMb: curr.device.capabilities.dalvikHeap === 'available' ? ((last?.dalvikMemoryMb ?? 240) + 95) : null, fps: 42, renderJanks: 14, activeScreen: screen };
-        logMsg = 'Memory leak scenario injected: DashboardViewModel retaining 145 MB bitmap cache across navigation';
-        logLevel = 'ERROR';
-      } else if (kind === 'slow_api') {
-        screen = 'Account Details';
-        patch = { appCpuPercent: 54, networkDownloadKb: 380, fps: 36, energyScore: 290, activeScreen: screen };
-        logMsg = 'Slow API spike simulated: GET /api/v2/accounts/transactions-ledger took 4420 ms';
-      } else if (kind === 'ui_freeze') {
-        screen = 'Fund Transfer';
-        patch = { appCpuPercent: 148, fps: 2, renderJanks: 108, animationsMs: 148, layoutMeasureMs: 112, activeScreen: screen };
-        logMsg = 'Main-thread UI hang simulated on Fund Transfer (2 FPS, 108 janks)';
-        logLevel = 'FATAL';
-      } else if (kind === 'thermal') {
-        patch = { appCpuPercent: 132, batteryTempC: 39.4, thermalState: 'serious', energyScore: 540 };
-        logMsg = 'Thermal throttling state reached: 39.4°C (serious) — adaptive sampling recommended';
-      } else if (kind === 'offline') {
-        patch = { networkType: 'Offline', networkSpeedMbps: 0, networkDownloadKb: 0, networkUploadKb: 0 };
-        logMsg = 'Network connectivity lost (Offline) — queued API requests failing';
-        logLevel = 'ERROR';
-      }
-
-      const nextPoint: MetricPoint = {
-        timestamp: nowIso,
-        offsetMs,
-        appCpuPercent: patch.appCpuPercent ?? last?.appCpuPercent ?? 35,
-        deviceCpuPercent: patch.deviceCpuPercent !== undefined ? patch.deviceCpuPercent : last?.deviceCpuPercent ?? 180,
-        threads: (last?.threads ?? 150) + 8,
-        appMemoryMb: patch.appMemoryMb ?? last?.appMemoryMb ?? 420,
-        deviceMemoryMb: last?.deviceMemoryMb ?? 5000,
-        dalvikMemoryMb: patch.dalvikMemoryMb !== undefined ? patch.dalvikMemoryMb : last?.dalvikMemoryMb ?? 220,
-        nativeMemoryMb: last?.nativeMemoryMb ?? 190,
-        heapUsedMb: Number(((patch.appMemoryMb ?? last?.appMemoryMb ?? 420) * 0.45).toFixed(1)),
-        heapAllocatedMb: Number(((patch.appMemoryMb ?? last?.appMemoryMb ?? 420) * 0.65).toFixed(1)),
-        gcCount: 2,
-        gcPauseMs: 18,
-        fps: patch.fps ?? last?.fps ?? 55,
-        renderJanks: patch.renderJanks ?? last?.renderJanks ?? 0,
-        layoutMeasureMs: patch.layoutMeasureMs ?? 16,
-        drawTimeMs: 9,
-        inputEventsMs: 3,
-        animationsMs: patch.animationsMs ?? 18,
-        networkUploadKb: patch.networkUploadKb ?? 18,
-        networkDownloadKb: patch.networkDownloadKb ?? 95,
-        energyScore: patch.energyScore ?? 240,
-        batteryPercent: Math.max(5, (last?.batteryPercent ?? 85) - 0.1),
-        batteryTempC: patch.batteryTempC ?? last?.batteryTempC ?? 33.4,
-        thermalState: patch.thermalState ?? last?.thermalState ?? 'nominal',
-        chargingState: 'discharging',
-        networkType: patch.networkType ?? last?.networkType ?? '5G',
-        networkSpeedMbps: patch.networkSpeedMbps ?? last?.networkSpeedMbps ?? 90,
-        activeScreen: screen,
-      };
-
-      const triggeredAlerts = evaluatePointAlerts(nextPoint, baseMem, settings.thresholds);
-
-      return {
-        ...curr,
-        metrics: [...curr.metrics, nextPoint],
-        alerts: [...triggeredAlerts, ...curr.alerts].slice(0, 50),
-        marks: [
-          ...curr.marks,
-          {
-            id: `MK_${Date.now()}`,
-            timestamp: nowIso,
-            offsetMs,
-            label: `Injected: ${kind.replace('_', ' ')}`,
-            category: 'anomaly',
-            note: logMsg,
-          },
-        ],
-        logs: [
-          ...curr.logs,
-          {
-            id: `LOG_${Date.now()}`,
-            timestamp: nowIso,
-            offsetMs,
-            level: logLevel,
-            module: 'WorkloadInjector',
-            message: logMsg,
-            threadId: 'main-1',
-            traceId: `tr_sim_${Date.now()}`,
-            sessionId: curr.sessionId,
-            masked: false,
           },
         ],
       };
@@ -898,10 +789,12 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 bg-white no-print">
-        <div className="flex h-14 items-center px-5 border-b border-slate-200">
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            MPIDP Profiler
-          </span>
+        <div className="px-5 py-4 border-b border-slate-200">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-700">MPIDP</div>
+          <div className="mt-0.5 text-sm font-bold leading-snug tracking-tight text-slate-900">
+            Mobile Performance Intelligence
+          </div>
+          <div className="text-[11px] text-slate-500">Diagnostics Platform</div>
         </div>
 
         <nav className="flex-1 space-y-1 p-3 overflow-y-auto" aria-label="Primary navigation">
@@ -961,7 +854,7 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-2 text-xs text-slate-500 truncate">
-              <span className="font-semibold text-slate-900 whitespace-nowrap">MPIDP</span>
+              <span className="font-semibold text-slate-900 whitespace-nowrap" title="Mobile Performance Intelligence & Diagnostics Platform">MPIDP</span>
               <span aria-hidden="true">/</span>
               <span className="text-slate-700 font-medium whitespace-nowrap">{currentNavLabel}</span>
               <span aria-hidden="true" className="hidden sm:inline">/</span>
@@ -1011,6 +904,10 @@ export default function App() {
         {/* Mobile Nav Drawer */}
         {mobileMenuOpen && (
           <div className="lg:hidden border-b border-slate-200 bg-white px-4 py-3 space-y-1 no-print">
+            <div className="px-3 pb-2">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-700">MPIDP</div>
+              <div className="text-sm font-bold text-slate-900">Mobile Performance Intelligence</div>
+            </div>
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -1073,7 +970,6 @@ export default function App() {
                   onPauseStream={handlePauseStream}
                   onStopAndSave={handleStopAndSave}
                   onClearSession={handleClearSession}
-                  onInjectWorkload={handleInjectWorkload}
                   onAddBookmark={handleAddBookmark}
                   onChangeSampling={handleChangeSampling}
                   onCreateSession={handleCreateSession}

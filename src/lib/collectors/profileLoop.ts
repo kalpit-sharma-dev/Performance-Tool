@@ -10,6 +10,7 @@ import {
   screensFromMetrics,
   storageFromIo,
 } from './androidEvents';
+import { parseHttpExchanges, parseOsStateLines } from './httpCalls';
 import { resolveAdb, resolveHostTool } from './hostTools';
 import {
   parseAdbDevices,
@@ -552,8 +553,14 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
   const main = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '80', '-v', 'threadtime', '*:W'], 5000);
   const crash = await execCommand(adbBin(), ['-s', serial, 'logcat', '-b', 'crash', '-d', '-t', '80', '-v', 'threadtime'], 5000);
   const events = await execCommand(adbBin(), ['-s', serial, 'logcat', '-d', '-t', '40', '-v', 'threadtime', 'ActivityTaskManager:I', '*:S'], 5000);
+  const http = await execCommand(
+    adbBin(),
+    ['-s', serial, 'logcat', '-d', '-t', '250', '-v', 'threadtime', 'OkHttp:D', 'okhttp.OkHttpClient:D', 'Volley:D', 'Cronet:D', 'HttpURLConnection:D', '*:S'],
+    5000
+  );
   const chunks = [main, crash, events].filter((result) => !result.missing && String(result.stdout).trim());
-  if (chunks.length === 0) {
+  const httpText = !http.missing && http.code === 0 ? String(http.stdout) : '';
+  if (chunks.length === 0 && !httpText.trim()) {
     rememberWarnings(job, session, ['logcat could not be read'], offsetMs);
     return;
   }
@@ -581,6 +588,50 @@ async function appendLogcat(job: ActiveJob, session: SessionData, serial: string
     }
     session.crashes = [crashFromEvent(event, offsetMs, session), ...session.crashes].slice(0, 40);
     pushLog(session, event.kind === 'anr' ? 'ERROR' : 'FATAL', event.kind === 'anr' ? 'ANR' : 'Crash', event.title, offsetMs);
+  }
+
+  const latest = session.metrics.at(-1);
+  const screen = latest?.activeScreen ?? '';
+  const networkType = latest?.networkType ?? null;
+  for (const call of parseHttpExchanges(`${text}\n${httpText}`)) {
+    if (job.seenLogs.has(call.dedupeKey)) continue;
+    job.seenLogs.add(call.dedupeKey);
+    const path = call.endpoint.toLowerCase();
+    session.apis.push({
+      id: `API_${session.apis.length + 1}_${offsetMs}`,
+      timestamp: new Date().toISOString(),
+      offsetMs,
+      endpoint: call.endpoint,
+      method: call.method,
+      category: /\/(login|auth|oauth|token)\b/.test(path) ? 'Auth / Login' : 'Backend API',
+      durationMs: call.durationMs,
+      dnsMs: null,
+      tlsMs: null,
+      ttfbMs: null,
+      status: call.status,
+      reqBytes: call.reqBytes,
+      resBytes: call.resBytes,
+      screen,
+      traceId: '',
+      retryCount: 0,
+      failureReason: call.failureReason,
+      networkType,
+    });
+  }
+  session.apis = session.apis.slice(-400);
+  for (const event of parseOsStateLines(`${text}\n${httpText}`)) {
+    if (job.seenLogs.has(event.dedupeKey)) continue;
+    job.seenLogs.add(event.dedupeKey);
+    session.systemEvents = [
+      ...(session.systemEvents ?? []),
+      {
+        id: `EVT_${(session.systemEvents ?? []).length + 1}_${offsetMs}`,
+        timestamp: new Date().toISOString(),
+        offsetMs,
+        type: event.type,
+        detail: event.detail,
+      },
+    ].slice(-80);
   }
 }
 

@@ -1,10 +1,10 @@
-# MPIDP — Mobile Performance Intelligence
+# MPIDP — Mobile Performance Intelligence & Diagnostics Platform
 
 Desktop profiler for Android and iOS. It stores sessions locally and shows CPU, memory, FPS, frame timing, battery, and network data in the dashboard.
 
 Android readings come from `adb`. A phone that is not plugged in is not given made-up live numbers. The included capture replay runs the same parser against recorded `dumpsys` / `/proc` text so you can see FPS, render time, CPU, and memory without a handset.
 
-Recorded example sessions already in the app are historical demos. Starting live capture on one of them does not invent new samples.
+The dashboard opens empty. A session appears after you start a device profile, replay the sample capture, or post telemetry to `/api/ingest`.
 
 ## How to start the application
 
@@ -85,6 +85,7 @@ A live Android profile, and the sample replay, measure the signals below. Pages 
 | Thermal state | `dumpsys thermalservice` when it returns a status. Otherwise estimated from battery temperature, and the log says so. | Parsed or estimated the same way | Uncollected |
 | Network type and link speed | Wi-Fi from `dumpsys wifi`, or cellular type from `dumpsys telephony.registry` | Same parser | Uncollected |
 | Upload and download | UID byte counters. Needs two samples before a rate exists. | Same parser | Uncollected |
+| API call latency | Completed OkHttp, Volley, Cronet, and HttpURLConnection log lines. Duration, method, status, and body size are kept when the line includes them. Query strings are removed. A call that never logs a duration is not stored. The app can also post one call to `POST /api/ingest` with `api.endpoint` and `api.durationMs`. | Not in the sample capture | Uncollected |
 | Foreground screen | Resumed activity | Recorded activity names | Uncollected |
 | Logs | `logcat` warning, error, and crash-buffer lines for the package. Tokens, passwords, and card numbers are masked. | Lines from the capture | `idevicesyslog` lines for the bundle id when libimobiledevice is installed |
 | ANR and fatal crashes | `logcat` `ANR in <package>`, `Input dispatching timed out`, and `FATAL EXCEPTION` with the following stack lines. They are stored as crash records, not invented when the buffer is quiet. | Not in the sample capture | Uncollected |

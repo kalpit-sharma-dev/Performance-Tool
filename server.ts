@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_SETTINGS, SEED_SESSIONS } from './src/lib/seedSessions';
+import { indexSession } from './src/lib/sessionIndex';
 import {
   computePercentiles,
   correlateIncidentTimeline,
@@ -12,7 +13,8 @@ import {
   filterSessionsByRetention,
   sanitizeTelemetryText,
 } from './src/lib/analytics';
-import type { DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
+import type { ApiTraceRecord, DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
+import { sanitizeEndpoint } from './src/lib/collectors/httpCalls';
 import {
   attachProfileStore,
   captureAndroidScreenshot,
@@ -35,6 +37,7 @@ const DATA_ROOT = path.resolve(process.cwd(), 'data', 'MobilePerformanceTool');
 const SESSIONS_DIR = path.join(DATA_ROOT, 'sessions');
 const CONFIG_DIR = path.join(DATA_ROOT, 'config');
 const SETTINGS_PATH = path.join(CONFIG_DIR, 'settings.json');
+const INDEX_PATH = path.join(DATA_ROOT, 'index.sqlite');
 
 function ensureStorageReady(): void {
   fs.mkdirSync(SESSIONS_DIR, { recursive: true });
@@ -42,18 +45,6 @@ function ensureStorageReady(): void {
 
   if (!fs.existsSync(SETTINGS_PATH)) {
     fs.writeFileSync(SETTINGS_PATH, JSON.stringify(DEFAULT_SETTINGS, null, 2), 'utf-8');
-  }
-
-  const seedMarker = path.join(CONFIG_DIR, '.seeded_v2');
-  const existing = fs.readdirSync(SESSIONS_DIR).filter((name) => !name.startsWith('.'));
-  if (existing.length === 0 || !fs.existsSync(seedMarker)) {
-    for (const session of SEED_SESSIONS) {
-      const targetDir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'));
-      if (!fs.existsSync(targetDir)) {
-        writeSessionToDisk(session);
-      }
-    }
-    fs.writeFileSync(seedMarker, new Date().toISOString(), 'utf-8');
   }
 }
 
@@ -77,6 +68,11 @@ function writeSessionToDisk(session: SessionData): void {
   const dir = path.join(SESSIONS_DIR, safeId);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify(session, null, 2), 'utf-8');
+  try {
+    indexSession(INDEX_PATH, session);
+  } catch (error) {
+    console.error('SQLite index update failed', error instanceof Error ? error.message : error);
+  }
 
   // Section 9 local structured JSON artifacts
   fs.writeFileSync(path.join(dir, 'device_info.json'), JSON.stringify(session.device, null, 2), 'utf-8');
@@ -298,7 +294,7 @@ async function startServer(): Promise<void> {
   app.get('/api/sessions', async (_req, res) => {
     const scanned = await scanHostDevices();
     res.json({
-      sessions: readAllSessionsFromDisk(),
+      sessions: readAllSessionsFromDisk().filter((session) => session.collectionSource !== 'recorded-example'),
       devices: scanned.devices,
       deviceNotes: scanned.notes,
       tools: scanned.tools,
@@ -530,6 +526,7 @@ async function startServer(): Promise<void> {
       sessionId?: string;
       metric?: Partial<MetricPoint>;
       log?: Partial<LogEntry>;
+      api?: Partial<ApiTraceRecord>;
     };
 
     if (!payload.sessionId || typeof payload.sessionId !== 'string') {
@@ -617,6 +614,34 @@ async function startServer(): Promise<void> {
           sessionId: target.sessionId,
           masked: maskedCount > 0,
         });
+      }
+
+      if (payload.api && payload.api.endpoint && payload.api.durationMs != null && Number.isFinite(Number(payload.api.durationMs))) {
+        const endpoint = sanitizeEndpoint(String(payload.api.endpoint));
+        const method = payload.api.method ?? 'UNKNOWN';
+        const status = payload.api.status == null ? null : Number(payload.api.status);
+        const last = target.metrics[target.metrics.length - 1];
+        target.apis.push({
+          id: `API_ING_${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          offsetMs: payload.api.offsetMs ?? last?.offsetMs ?? 0,
+          endpoint,
+          method,
+          category: payload.api.category ?? (/\/(login|auth|oauth|token)\b/.test(endpoint.toLowerCase()) ? 'Auth / Login' : 'Backend API'),
+          durationMs: Number(payload.api.durationMs),
+          dnsMs: payload.api.dnsMs == null ? null : Number(payload.api.dnsMs),
+          tlsMs: payload.api.tlsMs == null ? null : Number(payload.api.tlsMs),
+          ttfbMs: payload.api.ttfbMs == null ? null : Number(payload.api.ttfbMs),
+          status: status != null && Number.isFinite(status) ? status : null,
+          reqBytes: payload.api.reqBytes == null ? null : Number(payload.api.reqBytes),
+          resBytes: payload.api.resBytes == null ? null : Number(payload.api.resBytes),
+          screen: payload.api.screen ?? last?.activeScreen ?? '',
+          traceId: '',
+          retryCount: payload.api.retryCount ?? 0,
+          failureReason: status != null && status >= 400 ? `HTTP ${status}` : payload.api.failureReason ?? null,
+          networkType: payload.api.networkType ?? last?.networkType ?? null,
+        });
+        target.apis = target.apis.slice(-400);
       }
 
       writeSessionToDisk(target);
