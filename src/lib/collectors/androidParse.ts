@@ -1,4 +1,4 @@
-import type { DeviceComponentReading, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
+import type { DeviceComponentReading, JankFrame, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
 import { parseFrameHistogram, type FrameHistogram } from './androidEvents';
 import { classifyRadio, componentReadingsForSample, parseGraphicsCounters, parseSignalDbm } from './deviceComponents';
 
@@ -383,6 +383,7 @@ export function parseGfxinfo(
   inputEventsMs: number | null;
   animationsMs: number | null;
   histogram: FrameHistogram;
+  jankFrames: JankFrame[];
   warnings: string[];
 } {
   const warnings: string[] = [];
@@ -396,6 +397,7 @@ export function parseGfxinfo(
       inputEventsMs: null,
       animationsMs: null,
       histogram: parseFrameHistogram(text),
+      jankFrames: [],
       warnings: ['dumpsys gfxinfo was empty'],
     };
   }
@@ -421,6 +423,7 @@ export function parseGfxinfo(
   const draws: number[] = [];
   let profileFrames = 0;
   let slowFrames = 0;
+  const jankFrames: JankFrame[] = [];
   const deadlineNs = (1000 / Math.max(1, refreshHz)) * 1e6;
   const profile = text.split('---PROFILEDATA---')[1] ?? '';
   for (const line of profile.split(/\r?\n/)) {
@@ -433,15 +436,26 @@ export function parseGfxinfo(
     const traversals = cols[7];
     const drawStart = cols[8];
     const syncQueued = cols[9];
+    const swapBuffers = cols[12];
     const completed = cols[13];
     if (intended <= 0 || completed <= intended) continue;
     profileFrames += 1;
-    if (completed - intended > deadlineNs) slowFrames += 1;
+    const durationNs = completed - intended;
+    if (durationNs > deadlineNs) {
+      slowFrames += 1;
+      jankFrames.push({
+        durationMs: round(durationNs / 1e6, 2),
+        deadlineMs: round(deadlineNs / 1e6, 2),
+        overByMs: round((durationNs - deadlineNs) / 1e6, 2),
+        stage: slowestFrameStage({ inputStart, animStart, traversals, drawStart, syncQueued, swapBuffers, completed }),
+      });
+    }
     if (inputStart > 0 && animStart >= inputStart) inputs.push((animStart - inputStart) / 1e6);
     if (animStart > 0 && traversals >= animStart) anims.push((traversals - animStart) / 1e6);
     if (traversals > 0 && drawStart >= traversals) layouts.push((drawStart - traversals) / 1e6);
     if (drawStart > 0 && syncQueued >= drawStart) draws.push((syncQueued - drawStart) / 1e6);
   }
+  jankFrames.sort((left, right) => right.durationMs - left.durationMs);
 
   const avg = (values: number[]) => (values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 2) : null);
   if (!profile.trim()) {
@@ -457,8 +471,30 @@ export function parseGfxinfo(
     inputEventsMs: avg(inputs),
     animationsMs: avg(anims),
     histogram: parseFrameHistogram(text),
+    jankFrames: jankFrames.slice(0, 40),
     warnings,
   };
+}
+
+function slowestFrameStage(times: {
+  inputStart: number;
+  animStart: number;
+  traversals: number;
+  drawStart: number;
+  syncQueued: number;
+  swapBuffers: number;
+  completed: number;
+}): JankFrame['stage'] {
+  const delta = (later: number, earlier: number) => (earlier > 0 && later >= earlier ? later - earlier : 0);
+  const ranked: Array<[JankFrame['stage'], number]> = [
+    ['input', delta(times.animStart, times.inputStart)],
+    ['animation', delta(times.traversals, times.animStart)],
+    ['layout', delta(times.drawStart, times.traversals)],
+    ['draw', delta(times.syncQueued, times.drawStart)],
+    ['gpu', delta(times.completed, times.swapBuffers)],
+  ];
+  ranked.sort((left, right) => right[1] - left[1]);
+  return ranked[0][1] > 0 ? ranked[0][0] : 'unknown';
 }
 
 export function parseBatteryCurrentMa(text: string): number | null {
@@ -654,6 +690,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       animationsMs: gfx.animationsMs,
       ...gfx.histogram,
       framesRendered: gfx.framesRendered,
+      jankFrames: gfx.jankFrames.length > 0 ? gfx.jankFrames : undefined,
       viewCount: memory.viewCount,
       activityCount: memory.activityCount,
       refreshHz: raw.refreshHz ?? null,

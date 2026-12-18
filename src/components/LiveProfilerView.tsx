@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   Info,
@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
-import type { DeviceInfo, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
+import type { DeviceInfo, JankFrame, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
 import { DeviceConnectPanel } from './DeviceConnectPanel';
 
 interface LiveProfilerViewProps {
@@ -92,6 +92,63 @@ const GROUPS: Array<{ name: SeriesMeta['group']; color: string }> = [
 ];
 
 const AVAILABLE_CATEGORIES = ['CPU', 'Memory', 'Render', 'Network', 'Energy', 'SDK', 'Database', 'Hardware', 'Traces'];
+const SERIES_PREF_KEY = 'mpidp.live.enabledSeries';
+
+const DEFAULT_ENABLED: Record<MetricSeriesKey, boolean> = {
+  marks: true,
+  appCpuPercent: true,
+  deviceCpuPercent: true,
+  threads: true,
+  appMemoryMb: true,
+  deviceMemoryMb: false,
+  dalvikMemoryMb: false,
+  nativeMemoryMb: false,
+  fps: true,
+  renderJanks: true,
+  layoutMeasureMs: true,
+  drawTimeMs: false,
+  inputEventsMs: false,
+  animationsMs: true,
+  networkUploadKb: true,
+  networkDownloadKb: true,
+  signalDbm: false,
+  diskReadKb: false,
+  diskWriteKb: false,
+  energyScore: true,
+  batteryPercent: true,
+  batteryTempC: false,
+  batteryCurrentMa: false,
+  cpuFreqMhz: false,
+  frameP95Ms: false,
+  gpuPercent: false,
+};
+
+function readEnabledSeries(): Record<MetricSeriesKey, boolean> {
+  const next = { ...DEFAULT_ENABLED };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SERIES_PREF_KEY) ?? '') as Partial<Record<MetricSeriesKey, boolean>>;
+    (Object.keys(next) as MetricSeriesKey[]).forEach((key) => {
+      if (typeof saved[key] === 'boolean') next[key] = Boolean(saved[key]);
+    });
+  } catch {
+    // A missing or unreadable preference keeps the default series.
+  }
+  return next;
+}
+
+const JANK_STAGE_LABEL: Record<JankFrame['stage'], string> = {
+  input: 'Input',
+  animation: 'Animation',
+  layout: 'Layout',
+  draw: 'Draw',
+  gpu: 'GPU',
+  unknown: 'Unspecified stage',
+};
+
+function pointX(index: number, count: number, padLeft: number, plotW: number): number {
+  if (count <= 1) return padLeft + plotW / 2;
+  return padLeft + (index / (count - 1)) * plotW;
+}
 
 export function LiveProfilerView({
   session,
@@ -111,36 +168,9 @@ export function LiveProfilerView({
   onCaptureArtifact,
   onSessionReady,
 }: LiveProfilerViewProps) {
-  const [enabledSeries, setEnabledSeries] = useState<Record<MetricSeriesKey, boolean>>({
-    marks: true,
-    appCpuPercent: true,
-    deviceCpuPercent: true,
-    threads: true,
-    appMemoryMb: true,
-    deviceMemoryMb: false,
-    dalvikMemoryMb: false,
-    nativeMemoryMb: false,
-    fps: true,
-    renderJanks: true,
-    layoutMeasureMs: true,
-    drawTimeMs: false,
-    inputEventsMs: false,
-    animationsMs: true,
-    networkUploadKb: true,
-    networkDownloadKb: true,
-    signalDbm: false,
-    diskReadKb: false,
-    diskWriteKb: false,
-    energyScore: true,
-    batteryPercent: true,
-    batteryTempC: false,
-    batteryCurrentMa: false,
-    cpuFreqMhz: false,
-    frameP95Ms: false,
-    gpuPercent: false,
-  });
-
+  const [enabledSeries, setEnabledSeries] = useState<Record<MetricSeriesKey, boolean>>(readEnabledSeries);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
   const [zoomRange, setZoomRange] = useState<[number, number] | null>(null);
   const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
   const [dragCurrIdx, setDragCurrIdx] = useState<number | null>(null);
@@ -163,6 +193,15 @@ export function LiveProfilerView({
   const [consentChecked, setConsentChecked] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const chartFrameRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SERIES_PREF_KEY, JSON.stringify(enabledSeries));
+    } catch {
+      // Private browsing can reject the write. The selection still lasts for this view.
+    }
+  }, [enabledSeries]);
 
   const visiblePoints = useMemo(() => {
     if (!zoomRange) return session.metrics;
@@ -187,10 +226,10 @@ export function LiveProfilerView({
 
   const toggleGroup = (groupName: SeriesMeta['group']) => {
     const keys = SERIES_CONFIG.filter((s) => s.group === groupName).map((s) => s.key);
-    const anyOn = keys.some((k) => enabledSeries[k]);
     setEnabledSeries((prev) => {
+      const turnOn = keys.some((key) => !prev[key]);
       const next = { ...prev };
-      for (const k of keys) next[k] = !anyOn;
+      for (const key of keys) next[key] = turnOn;
       return next;
     });
   };
@@ -208,9 +247,11 @@ export function LiveProfilerView({
   };
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (visiblePoints.length === 0) return;
+    if (visiblePoints.length === 0 || !chartFrameRef.current) return;
     const idx = indexFromClientX(e.clientX);
+    const frame = chartFrameRef.current.getBoundingClientRect();
     setHoverIdx(idx);
+    setHoverPos({ x: e.clientX - frame.left, y: e.clientY - frame.top });
     if (dragStartIdx !== null) {
       setDragCurrIdx(idx);
     }
@@ -250,6 +291,38 @@ export function LiveProfilerView({
     const maxOff = visiblePoints[visiblePoints.length - 1].offsetMs;
     return session.marks.filter((m) => m.offsetMs >= minOff && m.offsetMs <= maxOff);
   }, [session.marks, visiblePoints]);
+
+  const plottedSeries = useMemo(() => {
+    return SERIES_CONFIG.filter((series) => series.key !== 'marks' && enabledSeries[series.key]).map((series) => {
+      const values = visiblePoints.map((point) => getMetricValue(point, series.key));
+      const present = values.filter((value): value is number => value != null);
+      const floor = Math.min(0, ...present, 0);
+      const ceiling = Math.max(series.maxScale, ...present, 0);
+      const span = ceiling - floor || 1;
+      const points = values.map((value, index) => {
+        if (value == null) return null;
+        const norm = Math.min(1, Math.max(0, (value - floor) / span));
+        return {
+          x: pointX(index, visiblePoints.length, padLeft, plotW),
+          y: padTop + plotH - norm * plotH,
+          value,
+        };
+      });
+      return { series, points };
+    });
+  }, [enabledSeries, visiblePoints]);
+
+  const jankSamples = useMemo(
+    () => session.metrics.filter((point) => (point.renderJanks ?? 0) > 0 || (point.jankFrames?.length ?? 0) > 0),
+    [session.metrics]
+  );
+
+  const showJankSample = (point: MetricPoint) => {
+    setZoomRange(null);
+    const index = session.metrics.findIndex((item) => item.timestamp === point.timestamp && item.offsetMs === point.offsetMs);
+    setHoverIdx(index >= 0 ? index : null);
+    setHoverPos(null);
+  };
 
   return (
     <div className="space-y-4">
@@ -526,7 +599,7 @@ export function LiveProfilerView({
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <div className="flex items-center gap-3">
                 <span className="font-semibold text-slate-800">Synchronized Telemetry Timeline</span>
-                <span>Click and drag across chart to filter time range</span>
+                <span>Move across the chart to read each sample. Drag to filter the time range.</span>
               </div>
               <div className="flex items-center gap-3 font-mono tabular-nums">
                 {isStreaming && (
@@ -562,7 +635,7 @@ export function LiveProfilerView({
                 </button>
               </div>
             ) : (
-              <div className="relative select-none">
+              <div ref={chartFrameRef} className="relative select-none">
                 <svg
                   ref={svgRef}
                   data-testid="profiler-chart"
@@ -573,6 +646,7 @@ export function LiveProfilerView({
                   onMouseUp={handleMouseUp}
                   onMouseLeave={() => {
                     setHoverIdx(null);
+                    setHoverPos(null);
                     setDragStartIdx(null);
                     setDragCurrIdx(null);
                   }}
@@ -657,42 +731,53 @@ export function LiveProfilerView({
                       );
                     })}
 
+                  {visiblePoints.map((point, index) => {
+                    const jankCount = point.renderJanks ?? point.jankFrames?.length ?? 0;
+                    if (jankCount <= 0) return null;
+                    const x = pointX(index, visiblePoints.length, padLeft, plotW);
+                    return (
+                      <polygon
+                        key={`jank-${point.timestamp}-${index}`}
+                        points={`${x},${padTop + plotH} ${x - 4},${padTop + plotH + 7} ${x + 4},${padTop + plotH + 7}`}
+                        fill="#DC2626"
+                      >
+                        <title>{`${jankCount} janky frame${jankCount === 1 ? '' : 's'} at ${formatOffsetTime(point.offsetMs)}`}</title>
+                      </polygon>
+                    );
+                  })}
+
                   {/* Render enabled telemetry lines */}
-                  {SERIES_CONFIG.filter((s) => s.key !== 'marks' && enabledSeries[s.key]).map((series) => {
+                  {plottedSeries.map(({ series, points }) => {
                     const segments: string[][] = [];
                     let segment: string[] = [];
-                    const present = visiblePoints
-                      .map((point) => getMetricValue(point, series.key))
-                      .filter((value): value is number => value != null && Number.isFinite(value));
-                    const floor = Math.min(0, ...present, 0);
-                    const ceiling = Math.max(series.maxScale, ...present, 0);
-                    const span = ceiling - floor || 1;
-                    visiblePoints.forEach((p, idx) => {
-                      const val = getMetricValue(p, series.key);
-                      if (val === null || val === undefined) {
+                    points.forEach((point) => {
+                      if (!point) {
                         if (segment.length > 0) segments.push(segment);
                         segment = [];
                         return;
                       }
-                      const x = visiblePoints.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (visiblePoints.length - 1)) * plotW;
-                      const norm = Math.min(1, Math.max(0, (val - floor) / span));
-                      const y = padTop + plotH - norm * plotH;
-                      segment.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+                      segment.push(`${point.x.toFixed(1)},${point.y.toFixed(1)}`);
                     });
                     if (segment.length > 0) segments.push(segment);
-                    const drawn = segments.filter((points) => points.length >= 2);
-                    if (drawn.length === 0) return null;
-                    return drawn.map((points, segmentIndex) => (
-                      <polyline
-                        key={`${series.key}-${segmentIndex}`}
-                        fill="none"
-                        stroke={series.color}
-                        strokeWidth={highQualityChart ? 1.8 : 1.2}
-                        points={points.join(' ')}
-                        strokeLinejoin="round"
-                        opacity={0.92}
-                      />
-                    ));
+                    const drawn = segments.filter((coords) => coords.length >= 2);
+                    return (
+                      <g key={series.key}>
+                        {drawn.map((coords, segmentIndex) => (
+                          <polyline
+                            key={`${series.key}-${segmentIndex}`}
+                            fill="none"
+                            stroke={series.color}
+                            strokeWidth={highQualityChart ? 1.8 : 1.2}
+                            points={coords.join(' ')}
+                            strokeLinejoin="round"
+                            opacity={0.92}
+                          />
+                        ))}
+                        {hoverIdx !== null && points[hoverIdx] ? (
+                          <circle cx={points[hoverIdx].x} cy={points[hoverIdx].y} r={3.2} fill={series.color} stroke="#FFFFFF" strokeWidth={1} />
+                        ) : null}
+                      </g>
+                    );
                   })}
 
                   {/* Drag brush selection box */}
@@ -743,6 +828,40 @@ export function LiveProfilerView({
                   )}
                 </svg>
 
+                {hoverIdx !== null && hoverPos && visiblePoints[hoverIdx] && (
+                  <div
+                    className="pointer-events-none absolute z-20 max-h-72 w-60 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/95 px-2.5 py-2 text-[11px] text-white shadow-lg"
+                    style={{
+                      left: hoverPos.x > (chartFrameRef.current?.clientWidth ?? 0) * 0.62 ? Math.max(8, hoverPos.x - 252) : hoverPos.x + 16,
+                      top: Math.max(8, Math.min(hoverPos.y - 8, 220)),
+                    }}
+                  >
+                    <div className="font-mono font-semibold tabular-nums">{formatOffsetTime(visiblePoints[hoverIdx].offsetMs)}</div>
+                    <div className="mt-0.5 text-slate-300">
+                      {visiblePoints[hoverIdx].activeScreen || 'Unknown screen'}
+                      {' · '}
+                      {(visiblePoints[hoverIdx].renderJanks ?? 0) > 0
+                        ? `${visiblePoints[hoverIdx].renderJanks} janky frames`
+                        : 'No jank in this sample'}
+                    </div>
+                    <ul className="mt-1.5 space-y-0.5">
+                      {plottedSeries.map(({ series, points }) => (
+                        <li key={series.key} className="flex items-center justify-between gap-3 font-mono tabular-nums">
+                          <span className="flex min-w-0 items-center gap-1.5 text-slate-200">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: series.color }} />
+                            <span className="truncate">{series.label}</span>
+                          </span>
+                          <span className="shrink-0 font-semibold">
+                            {points[hoverIdx]?.value == null
+                              ? '—'
+                              : `${points[hoverIdx].value.toFixed(series.unit === '' ? 0 : 2)}${series.unit ? ` ${series.unit}` : ''}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {/* Synchronized Crosshair Readout Box */}
                 {activePoint && (
                   <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -772,6 +891,60 @@ export function LiveProfilerView({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Janky frames ({jankSamples.length})</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Red marks on the timeline are samples that missed the refresh deadline. A new capture lists each slow frame, how far it ran past the deadline, and the stage that took the most time.
+                </p>
+              </div>
+            </div>
+            {jankSamples.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500">No janky frames in this session. FPS can still be empty until the app draws.</p>
+            ) : (
+              <div className="mt-3 max-h-80 space-y-2 overflow-auto">
+                {jankSamples.map((point) => {
+                  const frames = point.jankFrames ?? [];
+                  const slowest = frames[0];
+                  return (
+                    <button
+                      key={`${point.timestamp}-${point.offsetMs}`}
+                      type="button"
+                      onClick={() => showJankSample(point)}
+                      className="block w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left hover:border-red-200 hover:bg-red-50"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-semibold tabular-nums text-slate-900">{formatOffsetTime(point.offsetMs)}</span>
+                        <span className="font-semibold text-red-700">{point.renderJanks ?? frames.length} janky</span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-600">
+                        {point.activeScreen || 'Unknown screen'}
+                        {point.fps == null ? '' : ` · ${point.fps.toFixed(1)} FPS`}
+                        {point.frameP95Ms == null ? '' : ` · P95 ${point.frameP95Ms.toFixed(1)} ms`}
+                        {slowest ? ` · slowest ${slowest.durationMs.toFixed(1)} ms (${JANK_STAGE_LABEL[slowest.stage]})` : ''}
+                      </div>
+                      {frames.length > 0 ? (
+                        <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] tabular-nums text-slate-700">
+                          {frames.slice(0, 5).map((frame, frameIndex) => (
+                            <li key={`${point.timestamp}-frame-${frameIndex}`}>
+                              {frame.durationMs.toFixed(1)} ms · {frame.overByMs.toFixed(1)} ms over {frame.deadlineMs.toFixed(1)} ms · {JANK_STAGE_LABEL[frame.stage]}
+                            </li>
+                          ))}
+                          {frames.length > 5 ? <li>+ {frames.length - 5} more slow frames in this sample</li> : null}
+                        </ul>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          This sample counted janky frames. The saved gfxinfo rows did not include each frame. A new capture stores the slow ones.
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -818,12 +991,16 @@ export function LiveProfilerView({
           {GROUPS.map((grp) => {
             const items = SERIES_CONFIG.filter((s) => s.group === grp.name);
             const allChecked = items.every((i) => enabledSeries[i.key]);
+            const someChecked = items.some((i) => enabledSeries[i.key]);
             return (
               <div key={grp.name} className="rounded-xl border border-slate-200 bg-white p-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <label className="flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
                     <input
                       type="checkbox"
+                      ref={(node) => {
+                        if (node) node.indeterminate = someChecked && !allChecked;
+                      }}
                       checked={allChecked}
                       onChange={() => toggleGroup(grp.name)}
                       className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"

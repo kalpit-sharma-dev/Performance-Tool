@@ -244,4 +244,23 @@ test('a frame past the refresh deadline counts as jank when gfxinfo has no jank 
   );
   assert.equal(gfx.renderJanks, 1);
   assert.equal(gfx.fps, 2);
+  assert.equal(gfx.jankFrames.length, 1);
+  assert.ok(gfx.jankFrames[0].durationMs > gfx.jankFrames[0].deadlineMs);
+  assert.equal(gfx.jankFrames[0].stage, 'unknown');
+});
+
+test('a janky profile row names the stage that took the most time', () => {
+  const gfx = parseGfxinfo(
+    [
+      'Total frames rendered: 1',
+      'Stats since: 1000ms',
+      '---PROFILEDATA---',
+      '1,100000000,0,0,0,100000000,100000000,100000000,100000000,130000000,0,0,0,140000000',
+    ].join('\n'),
+    1000,
+    60
+  );
+  assert.equal(gfx.jankFrames.length, 1);
+  assert.equal(gfx.jankFrames[0].stage, 'draw');
+  assert.ok(gfx.jankFrames[0].overByMs > 0);
 });

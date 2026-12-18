@@ -134,7 +134,16 @@ export interface MetricPoint {
   diskReadKb?: number | null;
   /** App file write rate for this sample, KB/s. */
   diskWriteKb?: number | null;
+  /** Frames in this sample that missed the refresh deadline. Present when gfxinfo printed profile rows. */
+  jankFrames?: JankFrame[];
   activeScreen: string;
+}
+
+export interface JankFrame {
+  durationMs: number;
+  deadlineMs: number;
+  overByMs: number;
+  stage: 'input' | 'animation' | 'layout' | 'draw' | 'gpu' | 'unknown';
 }
 
 export interface DeviceComponentReading {
