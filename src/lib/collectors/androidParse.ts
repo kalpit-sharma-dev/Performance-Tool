@@ -599,15 +599,18 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
   const perCore = perCorePercent(raw.prevProcStat, raw.procStat);
   if (!perCore) warnings.push('Per-core CPU needs two /proc/stat samples; this sample has no delta');
 
-  if (cpu.appCpuPercent === null || memory.appPssMb === null || gfx.fps === null || battery.level === null || battery.tempC === null) {
+  if (cpu.appCpuPercent === null && memory.appPssMb === null && battery.level === null) {
     return { ok: false, warnings };
   }
 
   const graphics = parseGraphicsCounters(raw.gfxinfo);
-  const energyScore = round(
-    cpu.appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
-    1
-  );
+  const energyScore =
+    cpu.appCpuPercent == null || battery.tempC == null
+      ? null
+      : round(
+          cpu.appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
+          1
+        );
   warnings.push('energyScore is estimated from CPU, radio bytes, and temperature. Android did not attribute coulomb drain to the app.');
 
   return {
@@ -631,7 +634,7 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
       gcCount: memory.gcCount,
       gcPauseMs: memory.gcPauseMs,
       fps: gfx.fps,
-      renderJanks: gfx.renderJanks ?? 0,
+      renderJanks: gfx.renderJanks,
       layoutMeasureMs: gfx.layoutMeasureMs,
       drawTimeMs: gfx.drawTimeMs,
       inputEventsMs: gfx.inputEventsMs,

@@ -33,7 +33,7 @@ The SDK table lists only SDK timings stored on the session. USB profiling does n
 
 ## Live Monitor
 
-This is where a capture starts.
+This is where a capture starts. Nothing is drawn on the phone. The charts stay in this page. Open the app on the phone and use it while the session is running. A sample is kept when CPU, memory, or battery was read. FPS stays empty until gfxinfo reports frames.
 
 **Connect a device**
 

@@ -546,7 +546,12 @@ export function LiveProfilerView({
             {visiblePoints.length === 0 ? (
               <div className="flex h-[380px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-center p-6">
                 <p className="text-sm font-semibold text-slate-700">No telemetry samples in current buffer</p>
-                <p className="mt-1 text-xs text-slate-500">Start a device profile or replay the sample capture. Recorded examples stay as they were saved.</p>
+                <p className="mt-1 max-w-md text-xs text-slate-500">
+                  The phone screen stays as it is. Open the app on the phone and use it. CPU, memory, and battery appear here. FPS stays empty until the app has drawn frames.
+                </p>
+                {session.logs.filter((entry) => entry.module === 'Collector' && (entry.level === 'ERROR' || entry.level === 'WARN')).slice(-1).map((entry) => (
+                  <p key={entry.id} className="mt-2 max-w-md text-xs text-amber-800">{entry.message}</p>
+                ))}
                 <button
                   type="button"
                   onClick={onStartStream}

@@ -131,12 +131,16 @@ test('replay capture parses fps, render, cpu, and memory for every frame', () =>
   }
 });
 
-test('a sample without frame stats is rejected instead of inventing fps', () => {
+test('a sample without frame stats keeps cpu and memory and leaves fps empty', () => {
   const raw = buildReplaySample(0);
   raw.gfxinfo = '';
   const parsed = parseAndroidSample(raw);
-  assert.equal(parsed.ok, false);
-  if (parsed.ok) return;
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.fps, null);
+  assert.equal(parsed.point.renderJanks, null);
+  assert.ok(parsed.point.appCpuPercent != null);
+  assert.ok(parsed.point.appMemoryMb != null);
   assert.ok(parsed.warnings.some((warning) => warning.toLowerCase().includes('gfxinfo')));
 });
 
