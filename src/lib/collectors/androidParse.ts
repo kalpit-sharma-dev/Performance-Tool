@@ -1,0 +1,610 @@
+import type { MemoryComponentSlice, MetricPoint, NetworkType, ThermalState, ThreadCpuSample } from '../types';
+
+type ChargingState = MetricPoint['chargingState'];
+
+export interface AndroidRawSample {
+  packageName: string;
+  cpuCores: number;
+  intervalMs: number;
+  cpuinfo: string;
+  meminfo: string;
+  procMeminfo: string;
+  gfxinfo: string;
+  battery: string;
+  activity: string;
+  thermal: string;
+  procStat: string;
+  prevProcStat: string | null;
+  wifi: string;
+  telephony: string;
+  threadCount: number | null;
+  netRxBytes: number | null;
+  netTxBytes: number | null;
+  prevNetRxBytes: number | null;
+  prevNetTxBytes: number | null;
+  pid: number | null;
+  refreshHz?: number;
+}
+
+export interface ParsedAndroidSample {
+  ok: true;
+  point: Omit<MetricPoint, 'timestamp' | 'offsetMs'>;
+  warnings: string[];
+  pid: number | null;
+  screen: string;
+  threadSamples: ThreadCpuSample[];
+  memoryByComponent: MemoryComponentSlice[];
+}
+
+export interface RejectedAndroidSample {
+  ok: false;
+  warnings: string[];
+}
+
+function round(n: number, digits = 2): number {
+  const p = 10 ** digits;
+  return Math.round(n * p) / p;
+}
+
+function kbToMb(kb: number): number {
+  return round(kb / 1024);
+}
+
+export function parseAdbDevices(text: string): Array<{
+  serial: string;
+  state: 'device' | 'unauthorized' | 'offline' | 'unknown';
+  model: string | null;
+  usb: boolean;
+  emulator: boolean;
+}> {
+  const rows: Array<{
+    serial: string;
+    state: 'device' | 'unauthorized' | 'offline' | 'unknown';
+    model: string | null;
+    usb: boolean;
+    emulator: boolean;
+  }> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('List of devices') || trimmed.startsWith('*')) continue;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 2) continue;
+    const serial = parts[0];
+    const stateToken = parts[1];
+    const state =
+      stateToken === 'device' || stateToken === 'unauthorized' || stateToken === 'offline'
+        ? stateToken
+        : 'unknown';
+    const modelMatch = trimmed.match(/\bmodel:(\S+)/);
+    rows.push({
+      serial,
+      state,
+      model: modelMatch ? modelMatch[1].replace(/_/g, ' ') : null,
+      usb: /\busb:/.test(trimmed),
+      emulator: serial.startsWith('emulator-'),
+    });
+  }
+  return rows;
+}
+
+export function parseGetprop(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /\[([^\]]+)\]:\s*\[([^\]]*)\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    out[match[1]] = match[2];
+  }
+  return out;
+}
+
+export function parseProcMeminfoKb(text: string): { totalKb: number | null; availableKb: number | null } {
+  const total = text.match(/^MemTotal:\s+(\d+)\s+kB/m);
+  const available = text.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+  return {
+    totalKb: total ? Number(total[1]) : null,
+    availableKb: available ? Number(available[1]) : null,
+  };
+}
+
+export function parseCpuCoreCount(cpuinfo: string): number | null {
+  const count = cpuinfo.split(/\r?\n/).filter((line) => /^processor\s*:/.test(line)).length;
+  return count > 0 ? count : null;
+}
+
+export function parseMaxFreqGhz(khzText: string): number | null {
+  const n = Number(String(khzText).trim());
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return round(n / 1_000_000, 2);
+}
+
+export function parseUptimeSeconds(text: string): number | null {
+  const match = text.trim().match(/^([\d.]+)/);
+  if (!match) return null;
+  const seconds = Number(match[1]);
+  return Number.isFinite(seconds) ? Math.round(seconds) : null;
+}
+
+export function parseDfKilobytes(text: string): { totalKb: number | null; usedKb: number | null } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^Filesystem/.test(line));
+  const last = lines[lines.length - 1];
+  if (!last) return { totalKb: null, usedKb: null };
+  const parts = last.split(/\s+/);
+  const nums = parts.map((part) => Number(part.replace(/,/g, ''))).filter((n) => Number.isFinite(n));
+  if (nums.length < 2) return { totalKb: null, usedKb: null };
+  return { totalKb: nums[0], usedKb: nums[1] };
+}
+
+export function parseCpuinfo(
+  text: string,
+  packageName: string
+): { appCpuPercent: number | null; deviceCpuPercent: number | null; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!text.trim()) {
+    return { appCpuPercent: null, deviceCpuPercent: null, warnings: ['dumpsys cpuinfo was empty'] };
+  }
+
+  let app = 0;
+  let appFound = false;
+  let device: number | null = null;
+  let lastMatchedPackage = false;
+
+  for (const line of text.split(/\r?\n/)) {
+    const total = line.match(/([\d.]+)%\s+TOTAL\b/i);
+    if (total && !/\d+\//.test(line)) {
+      device = Number(total[1]);
+      continue;
+    }
+    const proc = line.match(/^\s*(\+)?\s*([\d.]+)%\s+(\d+)\/(.+?):\s+\d/);
+    if (!proc) continue;
+    const isThread = Boolean(proc[1]);
+    const pct = Number(proc[2]);
+    const name = proc[4];
+    const matchesPkg = name === packageName || name.startsWith(`${packageName}:`);
+    // The process row is the total. Lines that start with "+" are threads inside that total.
+    if (matchesPkg && !isThread) {
+      app += pct;
+      appFound = true;
+      lastMatchedPackage = true;
+    } else if (isThread && lastMatchedPackage) {
+      lastMatchedPackage = true;
+    } else {
+      lastMatchedPackage = false;
+    }
+  }
+
+  if (!appFound) warnings.push(`dumpsys cpuinfo had no rows for ${packageName}`);
+  if (device === null) warnings.push('dumpsys cpuinfo had no TOTAL row');
+  return {
+    appCpuPercent: appFound ? round(app, 1) : null,
+    deviceCpuPercent: device === null ? null : round(device, 1),
+    warnings,
+  };
+}
+
+function firstNumber(line: string): number | null {
+  const match = line.match(/([\d,]+)/);
+  return match ? Number(match[1].replace(/,/g, '')) : null;
+}
+
+export function parseMeminfo(text: string, procMeminfo: string): {
+  appPssMb: number | null;
+  javaMb: number | null;
+  nativeMb: number | null;
+  heapUsedMb: number | null;
+  heapAllocatedMb: number | null;
+  deviceUsedMb: number | null;
+  gcCount: number;
+  gcPauseMs: number;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  const summaryAt = text.search(/App Summary/i);
+  const summary = summaryAt >= 0 ? text.slice(summaryAt) : '';
+  const table = summaryAt >= 0 ? text.slice(0, summaryAt) : text;
+
+  const javaSummary = summary.match(/Java Heap:\s+([\d,]+)/i);
+  const nativeSummary = summary.match(/Native Heap:\s+([\d,]+)/i);
+  const totalPss = summary.match(/TOTAL PSS:\s+([\d,]+)/i) ?? summary.match(/^\s*TOTAL:\s+([\d,]+)/im);
+
+  let appPssKb = totalPss ? Number(totalPss[1].replace(/,/g, '')) : null;
+  let javaKb = javaSummary ? Number(javaSummary[1].replace(/,/g, '')) : null;
+  let nativeKb = nativeSummary ? Number(nativeSummary[1].replace(/,/g, '')) : null;
+
+  const dalvikLine = table.split(/\r?\n/).find((line) => /^\s*Dalvik Heap\s+[\d,]/.test(line));
+  const javaTableLine = table.split(/\r?\n/).find((line) => /^\s*Java Heap\s+[\d,]/.test(line));
+  const nativeTableLine = table.split(/\r?\n/).find((line) => /^\s*Native Heap\s+[\d,]/.test(line));
+  const totalLine = table.split(/\r?\n/).find((line) => /^\s*TOTAL\s+[\d,]/.test(line));
+
+  if (appPssKb === null && totalLine) appPssKb = firstNumber(totalLine);
+  if (javaKb === null && (dalvikLine || javaTableLine)) javaKb = firstNumber((dalvikLine ?? javaTableLine) as string);
+  if (nativeKb === null && nativeTableLine) nativeKb = firstNumber(nativeTableLine);
+
+  const heapSource = dalvikLine ?? javaTableLine ?? '';
+  const heapNums = [...heapSource.matchAll(/[\d,]+/g)].map((match) => Number(match[0].replace(/,/g, '')));
+  let heapAllocatedKb: number | null = heapNums.length >= 5 ? heapNums[4] : null;
+  let heapUsedKb: number | null = heapNums.length >= 6 ? heapNums[5] : null;
+
+  if ((heapUsedKb === null || heapAllocatedKb === null) && javaKb !== null) {
+    warnings.push('Dalvik/Java heap Size and Alloc columns were missing; heap figures fall back to Java Heap PSS.');
+    heapUsedKb = heapUsedKb ?? javaKb;
+    heapAllocatedKb = heapAllocatedKb ?? javaKb;
+  }
+  if (appPssKb === null) warnings.push('dumpsys meminfo had no TOTAL PSS');
+
+  const mem = parseProcMeminfoKb(procMeminfo);
+  let deviceUsedMb: number | null = null;
+  if (mem.totalKb !== null && mem.availableKb !== null) {
+    deviceUsedMb = kbToMb(Math.max(0, mem.totalKb - mem.availableKb));
+  } else if (procMeminfo.trim()) {
+    warnings.push('/proc/meminfo did not include MemTotal and MemAvailable');
+  } else {
+    warnings.push('/proc/meminfo was empty');
+  }
+
+  const gcCountMatch = text.match(/GC count:\s+(\d+)/i);
+  const gcPauseMatch = text.match(/GC pause(?: total)?:\s+([\d.]+)/i);
+
+  return {
+    appPssMb: appPssKb === null ? null : kbToMb(appPssKb),
+    javaMb: javaKb === null ? null : kbToMb(javaKb),
+    nativeMb: nativeKb === null ? null : kbToMb(nativeKb),
+    heapUsedMb: heapUsedKb === null ? null : kbToMb(heapUsedKb),
+    heapAllocatedMb: heapAllocatedKb === null ? null : kbToMb(heapAllocatedKb),
+    deviceUsedMb,
+    gcCount: gcCountMatch ? Number(gcCountMatch[1]) : 0,
+    gcPauseMs: gcPauseMatch ? round(Number(gcPauseMatch[1]), 1) : 0,
+    warnings,
+  };
+}
+
+export function parseCpuThreads(text: string, packageName: string, intervalMs: number): ThreadCpuSample[] {
+  const threads: ThreadCpuSample[] = [];
+  let insidePackage = false;
+  for (const line of text.split(/\r?\n/)) {
+    const proc = line.match(/^\s*(\+)?\s*([\d.]+)%\s+(\d+)\/(.+?):\s+\d/);
+    if (!proc) continue;
+    const isThread = Boolean(proc[1]);
+    const pct = Number(proc[2]);
+    const tid = Number(proc[3]);
+    const name = proc[4];
+    const matchesPkg = name === packageName || name.startsWith(`${packageName}:`);
+    if (matchesPkg && !isThread) {
+      insidePackage = true;
+      threads.push({
+        tid,
+        name: 'process',
+        state: 'RUNNABLE',
+        cpuPercent: round(pct, 1),
+        cpuTimeMs: Math.round((pct / 100) * intervalMs),
+      });
+    } else if (isThread && insidePackage) {
+      threads.push({
+        tid,
+        name,
+        state: 'RUNNABLE',
+        cpuPercent: round(pct, 1),
+        cpuTimeMs: Math.round((pct / 100) * intervalMs),
+      });
+    } else {
+      insidePackage = false;
+    }
+  }
+  return threads;
+}
+
+export function parseMemoryComponents(meminfo: string): MemoryComponentSlice[] {
+  const summaryAt = meminfo.search(/App Summary/i);
+  if (summaryAt < 0) return [];
+  const summary = meminfo.slice(summaryAt);
+  const labels = ['Java Heap', 'Native Heap', 'Code', 'Stack', 'Graphics', 'Private Other', 'System'];
+  const rows: Array<{ component: string; kb: number }> = [];
+  for (const label of labels) {
+    const match = summary.match(new RegExp(`${label}:\\s+([\\d,]+)`, 'i'));
+    if (!match) continue;
+    rows.push({ component: label, kb: Number(match[1].replace(/,/g, '')) });
+  }
+  const total = rows.reduce((sum, row) => sum + row.kb, 0);
+  return rows.map((row) => ({
+    component: row.component,
+    allocatedMb: kbToMb(row.kb),
+    retainedMb: kbToMb(row.kb),
+    sharePct: total > 0 ? round((row.kb / total) * 100, 1) : 0,
+  }));
+}
+
+export function parseGfxinfo(
+  text: string,
+  intervalMs: number,
+  refreshHz = 60
+): {
+  fps: number | null;
+  renderJanks: number | null;
+  framesRendered: number | null;
+  layoutMeasureMs: number;
+  drawTimeMs: number;
+  inputEventsMs: number;
+  animationsMs: number;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  if (!text.trim()) {
+    return {
+      fps: null,
+      renderJanks: null,
+      framesRendered: null,
+      layoutMeasureMs: 0,
+      drawTimeMs: 0,
+      inputEventsMs: 0,
+      animationsMs: 0,
+      warnings: ['dumpsys gfxinfo was empty'],
+    };
+  }
+
+  const framesMatch = text.match(/Total frames rendered:\s+(\d+)/i);
+  const jankMatch = text.match(/Janky frames:\s+(\d+)/i);
+  const sinceMatch = text.match(/Stats since:\s+(\d+)\s*ms/i);
+  const framesRendered = framesMatch ? Number(framesMatch[1]) : null;
+  const windowMs = sinceMatch ? Number(sinceMatch[1]) : intervalMs;
+
+  let fps: number | null = null;
+  if (framesRendered === null) {
+    warnings.push('dumpsys gfxinfo had no "Total frames rendered" line');
+  } else if (windowMs <= 0) {
+    warnings.push('gfxinfo frame window was 0 ms');
+  } else {
+    fps = round(framesRendered / (windowMs / 1000), 2);
+  }
+
+  const inputs: number[] = [];
+  const anims: number[] = [];
+  const layouts: number[] = [];
+  const draws: number[] = [];
+  const profile = text.split('---PROFILEDATA---')[1] ?? '';
+  for (const line of profile.split(/\r?\n/)) {
+    if (!/^\d/.test(line.trim())) continue;
+    const cols = line.split(',').map((value) => Number(value.trim()));
+    if (cols.length < 14 || cols.some((value) => Number.isNaN(value))) continue;
+    const intended = cols[1];
+    const inputStart = cols[5];
+    const animStart = cols[6];
+    const traversals = cols[7];
+    const drawStart = cols[8];
+    const syncQueued = cols[9];
+    const completed = cols[13];
+    if (intended <= 0 || completed <= intended) continue;
+    if (inputStart > 0 && animStart >= inputStart) inputs.push((animStart - inputStart) / 1e6);
+    if (animStart > 0 && traversals >= animStart) anims.push((traversals - animStart) / 1e6);
+    if (traversals > 0 && drawStart >= traversals) layouts.push((drawStart - traversals) / 1e6);
+    if (drawStart > 0 && syncQueued >= drawStart) draws.push((syncQueued - drawStart) / 1e6);
+  }
+
+  const avg = (values: number[]) => (values.length ? round(values.reduce((sum, value) => sum + value, 0) / values.length, 2) : 0);
+  if (!profile.trim()) {
+    warnings.push('gfxinfo PROFILEDATA rows were missing; layout, draw, input, and animation times are 0 because they were not collected');
+  }
+
+  const deadlineMs = 1000 / Math.max(1, refreshHz);
+  void deadlineMs;
+
+  return {
+    fps,
+    renderJanks: jankMatch ? Number(jankMatch[1]) : framesRendered === null ? null : 0,
+    framesRendered,
+    layoutMeasureMs: avg(layouts),
+    drawTimeMs: avg(draws),
+    inputEventsMs: avg(inputs),
+    animationsMs: avg(anims),
+    warnings,
+  };
+}
+
+export function parseBattery(text: string): {
+  level: number | null;
+  tempC: number | null;
+  chargingState: ChargingState;
+  healthCode: number | null;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  if (!text.trim()) {
+    return { level: null, tempC: null, chargingState: 'discharging', healthCode: null, warnings: ['dumpsys battery was empty'] };
+  }
+  const levelMatch = text.match(/^  level:\s+(\d+)/m) ?? text.match(/\blevel:\s+(\d+)/);
+  const tempMatch = text.match(/^  temperature:\s+(\d+)/m) ?? text.match(/\btemperature:\s+(\d+)/);
+  const statusMatch = text.match(/^  status:\s+(\d+)/m) ?? text.match(/\bstatus:\s+(\d+)/);
+  const healthMatch = text.match(/^  health:\s+(\d+)/m);
+  const powered = /(?:AC|USB|Wireless) powered:\s*true/i.test(text);
+  const status = statusMatch ? Number(statusMatch[1]) : null;
+  let chargingState: ChargingState = 'discharging';
+  if (status === 5) chargingState = 'full';
+  else if (status === 2 || powered) chargingState = 'charging';
+  if (!levelMatch) warnings.push('dumpsys battery had no level');
+  if (!tempMatch) warnings.push('dumpsys battery had no temperature');
+  return {
+    level: levelMatch ? Number(levelMatch[1]) : null,
+    tempC: tempMatch ? round(Number(tempMatch[1]) / 10, 1) : null,
+    chargingState,
+    healthCode: healthMatch ? Number(healthMatch[1]) : null,
+    warnings,
+  };
+}
+
+export function parseThermal(text: string, tempC: number | null): { state: ThermalState; estimated: boolean } {
+  const match = text.match(/(?:ThermalStatus|mThermalStatus|thermal status)\s*[:=]\s*(\d+)/i);
+  if (!match) {
+    const temp = tempC ?? 0;
+    const state: ThermalState = temp >= 42 ? 'critical' : temp >= 38 ? 'serious' : temp >= 35 ? 'fair' : 'nominal';
+    return { state, estimated: true };
+  }
+  const code = Number(match[1]);
+  const state: ThermalState = code >= 4 ? 'critical' : code === 3 ? 'serious' : code === 2 ? 'fair' : 'nominal';
+  return { state, estimated: false };
+}
+
+export function parseResumedScreen(activity: string, packageName: string): { screen: string; warnings: string[] } {
+  const match = activity.match(/(?:topResumedActivity|mResumedActivity)[^\n]*\s([\w.]+)\/(\.?)([\w$]+)/);
+  if (!match) {
+    return { screen: 'Unknown', warnings: ['No resumed activity was visible in dumpsys activity'] };
+  }
+  const pkg = match[1];
+  const screen = match[3];
+  const warnings = pkg === packageName ? [] : [`Foreground activity ${pkg}/${screen} is not ${packageName}`];
+  return { screen, warnings };
+}
+
+export function parseNetwork(
+  wifi: string,
+  telephony: string
+): { networkType: NetworkType; networkSpeedMbps: number | null; warnings: string[] } {
+  const warnings: string[] = [];
+  const wifiConnected = /state:\s*CONNECTED\/CONNECTED/i.test(wifi) || /curState\s*=\s*CONNECTED/i.test(wifi);
+  const speedMatch = wifi.match(/Link speed:\s*([\d.]+)\s*Mbps/i) ?? wifi.match(/linkSpeed[=: ]+([\d.]+)/i);
+  if (wifiConnected) {
+    return {
+      networkType: 'Wi-Fi',
+      networkSpeedMbps: speedMatch ? round(Number(speedMatch[1]), 1) : null,
+      warnings: speedMatch ? [] : ['Wi-Fi is connected but link speed was not in dumpsys wifi'],
+    };
+  }
+
+  const dataState = telephony.match(/mDataConnectionState=(\d+)/);
+  const dataType = telephony.match(/(?:mDataNetworkType|getDataNetworkType)=(\d+)/);
+  const connected = dataState?.[1] === '2';
+  if (!connected) {
+    return { networkType: 'Offline', networkSpeedMbps: null, warnings: [] };
+  }
+  const code = dataType ? Number(dataType[1]) : null;
+  let networkType: NetworkType = '4G';
+  if (code === 20) networkType = '5G';
+  else if (code === 13) networkType = '4G';
+  else if (code === 3 || code === 8 || code === 9 || code === 10 || code === 15) networkType = '3G';
+  else {
+    warnings.push(`Cellular data is connected but network type code ${code ?? 'missing'} was not mapped; recorded as 4G`);
+  }
+  return { networkType, networkSpeedMbps: null, warnings };
+}
+
+export function parseProcStat(text: string): Record<string, { busy: number; total: number }> {
+  const out: Record<string, { busy: number; total: number }> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^(cpu\d*)\s+(.+)$/);
+    if (!match) continue;
+    const parts = match[2].trim().split(/\s+/).map(Number);
+    if (parts.length < 4 || parts.some((value) => Number.isNaN(value))) continue;
+    const [user, nice, system, idle, iowait = 0, irq = 0, softirq = 0, steal = 0] = parts;
+    const busy = user + nice + system + irq + softirq + steal;
+    out[match[1]] = { busy, total: busy + idle + iowait };
+  }
+  return out;
+}
+
+export function perCorePercent(prevText: string | null, currText: string): number[] | null {
+  if (!prevText || !currText.trim()) return null;
+  const prev = parseProcStat(prevText);
+  const curr = parseProcStat(currText);
+  const cores: number[] = [];
+  for (let index = 0; index < 64; index += 1) {
+    const key = `cpu${index}`;
+    if (!curr[key] || !prev[key]) break;
+    const deltaBusy = curr[key].busy - prev[key].busy;
+    const deltaTotal = curr[key].total - prev[key].total;
+    cores.push(deltaTotal <= 0 ? 0 : round(Math.max(0, Math.min(100, (deltaBusy / deltaTotal) * 100)), 1));
+  }
+  return cores.length > 0 ? cores : null;
+}
+
+export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample | RejectedAndroidSample {
+  const warnings: string[] = [];
+  const cpu = parseCpuinfo(raw.cpuinfo, raw.packageName);
+  const memory = parseMeminfo(raw.meminfo, raw.procMeminfo);
+  const gfx = parseGfxinfo(raw.gfxinfo, raw.intervalMs, raw.refreshHz ?? 60);
+  const battery = parseBattery(raw.battery);
+  const thermal = parseThermal(raw.thermal, battery.tempC);
+  const screen = parseResumedScreen(raw.activity, raw.packageName);
+  const network = parseNetwork(raw.wifi, raw.telephony);
+  warnings.push(...cpu.warnings, ...memory.warnings, ...gfx.warnings, ...battery.warnings, ...screen.warnings, ...network.warnings);
+
+  if (thermal.estimated) {
+    warnings.push('Thermal status was estimated from battery temperature because thermalservice did not report a status code');
+  }
+
+  let uploadKb: number | null = null;
+  let downloadKb: number | null = null;
+  if (
+    raw.netRxBytes !== null &&
+    raw.netTxBytes !== null &&
+    raw.prevNetRxBytes !== null &&
+    raw.prevNetTxBytes !== null &&
+    raw.intervalMs > 0
+  ) {
+    const seconds = raw.intervalMs / 1000;
+    downloadKb = round(Math.max(0, raw.netRxBytes - raw.prevNetRxBytes) / 1024 / seconds, 2);
+    uploadKb = round(Math.max(0, raw.netTxBytes - raw.prevNetTxBytes) / 1024 / seconds, 2);
+  } else {
+    warnings.push('Per-app network byte counters were not available for this sample');
+  }
+
+  const perCore = perCorePercent(raw.prevProcStat, raw.procStat);
+  if (!perCore) warnings.push('Per-core CPU needs two /proc/stat samples; this sample has no delta');
+
+  if (cpu.appCpuPercent === null || memory.appPssMb === null || gfx.fps === null || battery.level === null || battery.tempC === null) {
+    return { ok: false, warnings };
+  }
+
+  const energyScore = round(
+    cpu.appCpuPercent * 1.1 + ((uploadKb ?? 0) + (downloadKb ?? 0)) * 0.04 + Math.max(0, battery.tempC - 30) * 3,
+    1
+  );
+  warnings.push('energyScore is estimated from CPU, radio bytes, and temperature. Android did not attribute coulomb drain to the app.');
+
+  return {
+    ok: true,
+    warnings,
+    pid: raw.pid,
+    screen: screen.screen,
+    threadSamples: parseCpuThreads(raw.cpuinfo, raw.packageName, raw.intervalMs),
+    memoryByComponent: parseMemoryComponents(raw.meminfo),
+    point: {
+      appCpuPercent: cpu.appCpuPercent,
+      deviceCpuPercent: cpu.deviceCpuPercent,
+      threads: raw.threadCount,
+      perCoreCpuPercent: perCore,
+      appMemoryMb: memory.appPssMb,
+      deviceMemoryMb: memory.deviceUsedMb,
+      dalvikMemoryMb: memory.javaMb,
+      nativeMemoryMb: memory.nativeMb,
+      heapUsedMb: memory.heapUsedMb ?? memory.javaMb ?? memory.appPssMb,
+      heapAllocatedMb: memory.heapAllocatedMb ?? memory.javaMb ?? memory.appPssMb,
+      gcCount: memory.gcCount,
+      gcPauseMs: memory.gcPauseMs,
+      fps: gfx.fps,
+      renderJanks: gfx.renderJanks ?? 0,
+      layoutMeasureMs: gfx.layoutMeasureMs,
+      drawTimeMs: gfx.drawTimeMs,
+      inputEventsMs: gfx.inputEventsMs,
+      animationsMs: gfx.animationsMs,
+      networkUploadKb: uploadKb,
+      networkDownloadKb: downloadKb,
+      energyScore,
+      batteryPercent: battery.level,
+      batteryTempC: battery.tempC,
+      thermalState: thermal.state,
+      chargingState: battery.chargingState,
+      networkType: network.networkType,
+      networkSpeedMbps: network.networkSpeedMbps,
+      activeScreen: screen.screen,
+    },
+  };
+}
+
+export function splitMarkedSections(blob: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const parts = blob.split(/\n---([A-Z0-9_]+)---\n/);
+  for (let index = 1; index < parts.length; index += 2) {
+    out[parts[index]] = parts[index + 1] ?? '';
+  }
+  return out;
+}

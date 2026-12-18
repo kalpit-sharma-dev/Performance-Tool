@@ -63,7 +63,9 @@ const LOCAL_STORAGE_KEY = 'mpidp_sessions_cache_v1';
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [sessions, setSessions] = useState<SessionData[]>(SEED_SESSIONS);
-  const [devices, setDevices] = useState<DeviceInfo[]>(SEED_DEVICES);
+  const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [deviceNotes, setDeviceNotes] = useState<string[]>([]);
+  const [streamNotice, setStreamNotice] = useState<string | null>(null);
   const [settings, setSettings] = useState<TelemetrySettings>(DEFAULT_SETTINGS);
   const [activeSessionId, setActiveSessionId] = useState<string>(SEED_SESSIONS[0].sessionId);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
@@ -87,7 +89,8 @@ export default function App() {
           };
           if (!cancelled && Array.isArray(data.sessions) && data.sessions.length > 0) {
             setSessions(data.sessions);
-            setDevices(data.devices || SEED_DEVICES);
+            setDevices(data.devices || []);
+            setDeviceNotes(Array.isArray((data as { deviceNotes?: string[] }).deviceNotes) ? (data as { deviceNotes?: string[] }).deviceNotes ?? [] : []);
             setSettings(data.settings || DEFAULT_SETTINGS);
             setActiveSessionId(data.sessions[0].sessionId);
             localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data.sessions));
@@ -171,99 +174,126 @@ export default function App() {
     [activeSessionId]
   );
 
-  // Live Streaming Loop
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+
+  // Pull measured samples from the collector. Recorded examples are not extended with invented points.
   useEffect(() => {
-    if (!isStreaming || !activeSession) return;
-    const intervalMs = activeSession.samplingIntervalMs || 1000;
-
+    if (!isStreaming) return;
+    let cancelled = false;
+    const pull = async () => {
+      const current = sessionsRef.current.find((session) => session.sessionId === activeSessionId);
+      const source = current?.collectionSource;
+      if (source !== 'adb' && source !== 'ios' && source !== 'capture-replay') return;
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(activeSessionId)}`);
+        if (!res.ok || cancelled) return;
+        const updated = (await res.json()) as SessionData;
+        if (cancelled) return;
+        setSessions((prev) => prev.map((session) => (session.sessionId === updated.sessionId ? updated : session)));
+      } catch {
+        // Keep the last samples already on screen.
+      }
+    };
+    void pull();
     const timer = setInterval(() => {
-      updateActiveSession((curr) => {
-        const last = curr.metrics[curr.metrics.length - 1];
-        const nextOffset = (last?.offsetMs ?? 0) + curr.samplingIntervalMs;
-        const baseMem = curr.metrics[0]?.appMemoryMb ?? 380;
-        const t = nextOffset / 1000;
+      void pull();
+    }, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isStreaming, activeSessionId]);
 
-        const nextAppCpu = Math.max(8, Math.min(295, 28 + Math.sin(t * 0.7) * 14 + (Math.random() - 0.5) * 12));
-        const nextDeviceCpu =
-          curr.device.capabilities.deviceCpu === 'available'
-            ? Math.max(nextAppCpu + 35, Math.min(620, 210 + Math.cos(t * 0.4) * 55))
-            : null;
-        const nextMem = Number(
-          Math.max(260, (last?.appMemoryMb ?? 385) + leakBiasRef.current + (Math.random() - 0.45) * 4).toFixed(2)
-        );
-        const nextFps = Number(Math.max(12, Math.min(60, 56 - leakBiasRef.current * 0.9 + (Math.random() - 0.5) * 4)).toFixed(2));
-        const nextBattery = Number(Math.max(5, (last?.batteryPercent ?? 86) - 0.02).toFixed(2));
+  const adoptMeasuredSession = useCallback((session: SessionData) => {
+    setStreamNotice(null);
+    setSessions((prev) => {
+      const next = [session, ...prev.filter((item) => item.sessionId !== session.sessionId)];
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota
+      }
+      return next;
+    });
+    setActiveSessionId(session.sessionId);
+    setIsStreaming(session.status === 'running');
+    setActiveTab('live');
+  }, []);
 
-        const nextPoint: MetricPoint = {
-          timestamp: new Date().toISOString(),
-          offsetMs: nextOffset,
-          appCpuPercent: Number(nextAppCpu.toFixed(2)),
-          deviceCpuPercent: nextDeviceCpu === null ? null : Number(nextDeviceCpu.toFixed(2)),
-          threads: Math.max(40, Math.round((last?.threads ?? 140) + (Math.random() - 0.48) * 3)),
-          appMemoryMb: nextMem,
-          deviceMemoryMb: curr.device.capabilities.deviceCpu === 'available' ? 5120 : null,
-          dalvikMemoryMb: curr.device.capabilities.dalvikHeap === 'available' ? Number((nextMem * 0.58).toFixed(1)) : null,
-          nativeMemoryMb: Number((nextMem * 0.42).toFixed(1)),
-          heapUsedMb: Number((nextMem * 0.46).toFixed(1)),
-          heapAllocatedMb: Number((nextMem * 0.68).toFixed(1)),
-          gcCount: nextOffset % 8000 === 0 ? 1 : 0,
-          gcPauseMs: nextOffset % 8000 === 0 ? 8.4 : 0,
-          fps: nextFps,
-          renderJanks: nextFps < 45 ? 12 : 0,
-          layoutMeasureMs: Number((7 + Math.random() * 6).toFixed(1)),
-          drawTimeMs: Number((4 + Math.random() * 4).toFixed(1)),
-          inputEventsMs: Number((1.5 + Math.random() * 2).toFixed(1)),
-          animationsMs: Number((9 + Math.random() * 8).toFixed(1)),
-          networkUploadKb: Number((10 + Math.random() * 14).toFixed(1)),
-          networkDownloadKb: Number((35 + Math.random() * 65).toFixed(1)),
-          energyScore: Number((82 + nextAppCpu * 1.4).toFixed(1)),
-          batteryPercent: nextBattery,
-          batteryTempC: Number(Math.min(43, (last?.batteryTempC ?? 32.5) + (nextAppCpu > 80 ? 0.1 : -0.02)).toFixed(1)),
-          thermalState: (last?.batteryTempC ?? 32) > 37 ? 'serious' : 'nominal',
-          chargingState: 'discharging',
-          networkType: last?.networkType ?? '5G',
-          networkSpeedMbps: last?.networkSpeedMbps ?? 96,
-          activeScreen: last?.activeScreen ?? 'Dashboard',
-        };
-
-        const newAlerts = evaluatePointAlerts(nextPoint, baseMem, settings.thresholds);
-        const dedupAlerts = newAlerts.filter(
-          (na) => !curr.alerts.some((ea) => ea.category === na.category && Math.abs(ea.offsetMs - na.offsetMs) < 5000)
-        );
-
-        return {
-          ...curr,
-          status: 'running',
-          metrics: [...curr.metrics, nextPoint],
-          alerts: [...dedupAlerts, ...curr.alerts].slice(0, 50),
-        };
+  const handleStartStream = async () => {
+    const source = activeSession?.collectionSource;
+    if (source !== 'adb' && source !== 'ios' && source !== 'capture-replay') {
+      setStreamNotice('This session is a recorded example. Connect a device or replay the sample capture to collect CPU, memory, FPS, and render timings.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/profile/resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.sessionId }),
       });
-    }, intervalMs);
-
-    return () => clearInterval(timer);
-  }, [isStreaming, activeSession?.samplingIntervalMs, settings.thresholds, updateActiveSession]);
-
-  const handleStartStream = () => {
-    setIsStreaming(true);
-    updateActiveSession((curr) => ({ ...curr, status: 'running', endTime: null }), true);
+      const body = (await res.json()) as SessionData & { error?: string };
+      if (!res.ok) {
+        setStreamNotice(body.error || 'Could not resume profiling');
+        return;
+      }
+      setStreamNotice(null);
+      setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      setIsStreaming(true);
+    } catch {
+      setStreamNotice('Profiler API is unreachable.');
+    }
   };
 
-  const handlePauseStream = () => {
+  const handlePauseStream = async () => {
     setIsStreaming(false);
-    updateActiveSession((curr) => ({ ...curr, status: 'paused' }), true);
+    if (!activeSession?.collector) {
+      updateActiveSession((curr) => ({ ...curr, status: 'paused' }), true);
+      return;
+    }
+    try {
+      const res = await fetch('/api/profile/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.sessionId }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as SessionData;
+        setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      }
+    } catch {
+      setStreamNotice('Profiler API is unreachable.');
+    }
   };
 
-  const handleStopAndSave = () => {
+  const handleStopAndSave = async () => {
     setIsStreaming(false);
     leakBiasRef.current = 0;
-    updateActiveSession(
-      (curr) => ({
-        ...curr,
-        status: 'completed',
-        endTime: new Date().toISOString(),
-      }),
-      true
-    );
+    if (!activeSession?.collector) {
+      updateActiveSession(
+        (curr) => ({
+          ...curr,
+          status: 'completed',
+          endTime: new Date().toISOString(),
+        }),
+        true
+      );
+      return;
+    }
+    try {
+      const res = await fetch('/api/profile/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.sessionId }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as SessionData;
+        setSessions((prev) => prev.map((session) => (session.sessionId === body.sessionId ? body : session)));
+      }
+    } catch {
+      setStreamNotice('Profiler API is unreachable.');
+    }
   };
 
   const handleClearSession = () => {
@@ -315,6 +345,10 @@ export default function App() {
   };
 
   const handleInjectWorkload = (kind: 'launch' | 'leak' | 'slow_api' | 'ui_freeze' | 'thermal' | 'offline') => {
+    if (activeSession?.collector) {
+      setStreamNotice('Scenario buttons are for recorded examples. A connected or replay session keeps the measured samples.');
+      return;
+    }
     updateActiveSession((curr) => {
       const last = curr.metrics[curr.metrics.length - 1];
       const baseMem = curr.metrics[0]?.appMemoryMb ?? 380;
@@ -547,7 +581,7 @@ export default function App() {
     return { maskedFieldsCount: maskedCount };
   };
 
-  const handleCreateSession = (payload: {
+  const handleCreateSession = async (payload: {
     name: string;
     deviceId: string;
     appName: string;
@@ -556,215 +590,69 @@ export default function App() {
     categories: string[];
     authorizedConsent: boolean;
   }) => {
-    const selectedDevice = devices.find((d) => d.deviceId === payload.deviceId) ?? devices[0];
-    const nowIso = new Date().toISOString();
-    const newId = `SESSION_${nowIso.slice(0, 10).replace(/-/g, '')}_${String(Math.floor(100 + Math.random() * 900))}`;
-    const isIos = selectedDevice.osName === 'iOS';
-
-    const starterPoint: MetricPoint = {
-      timestamp: nowIso,
-      offsetMs: 0,
-      appCpuPercent: 18.4,
-      deviceCpuPercent: selectedDevice.capabilities.deviceCpu === 'available' ? 92.0 : null,
-      threads: isIos ? 74 : 118,
-      appMemoryMb: isIos ? 264.0 : 342.0,
-      deviceMemoryMb: selectedDevice.capabilities.deviceCpu === 'available' ? 4920 : null,
-      dalvikMemoryMb: selectedDevice.capabilities.dalvikHeap === 'available' ? 196.4 : null,
-      nativeMemoryMb: isIos ? 184.2 : 145.6,
-      heapUsedMb: 142.0,
-      heapAllocatedMb: 210.0,
-      gcCount: 0,
-      gcPauseMs: 0,
-      fps: 60,
-      renderJanks: 0,
-      layoutMeasureMs: 6.2,
-      drawTimeMs: 3.4,
-      inputEventsMs: 1.2,
-      animationsMs: 7.4,
-      networkUploadKb: 6.5,
-      networkDownloadKb: 24.0,
-      energyScore: 76.0,
-      batteryPercent: 91.0,
-      batteryTempC: 31.2,
-      thermalState: 'nominal',
-      chargingState: 'discharging',
-      networkType: 'Wi-Fi',
-      networkSpeedMbps: 140,
-      activeScreen: 'App Launch (NLI)',
-    };
-
-    const newSession: SessionData = {
-      schemaVersion: '2.1.0',
-      sessionId: newId,
-      name: payload.name || `${selectedDevice.model} Profiling Session`,
-      startTime: nowIso,
-      endTime: null,
-      status: 'running',
-      samplingMode: settings.samplingMode,
-      samplingIntervalMs: settings.samplingIntervalMs,
-      monitoringOverheadCpuPct: 1.4,
-      monitoringOverheadRamMb: 14.2,
-      authorizedConsent: payload.authorizedConsent,
-      selectedCategories: payload.categories,
-      device: selectedDevice,
-      application: {
-        appName: payload.appName || 'FinBank Mobile',
-        packageName: payload.packageName || 'com.finbank.mobile',
-        version: payload.version || '5.2.0',
-        buildNumber: '52009',
-        pid: Math.floor(12000 + Math.random() * 8000),
-        coldStartMs: 1420,
-        warmStartMs: 540,
-        hotStartMs: 210,
-        hashUserId: 'usr_hash_9f83c2a1d7',
-        crashFreeSessionsPct: 99.64,
-        crashFreeUsersPct: 99.78,
-      },
-      metrics: [starterPoint],
-      sdks: [],
-      apis: [],
-      screens: [
-        {
-          screenName: 'App Launch (NLI)',
-          avgLoadMs: 1420,
-          p95LoadMs: 1420,
-          avgFps: 59.4,
-          jankCount: 1,
-          navCount: 1,
-          layoutAvgMs: 6.2,
-          drawAvgMs: 3.4,
-        },
-      ],
-      logs: [
-        {
-          id: `LOG_${Date.now()}`,
-          timestamp: nowIso,
-          offsetMs: 0,
-          level: 'INFO',
-          module: 'SessionController',
-          message: `Authorized monitoring started on ${selectedDevice.model} (${selectedDevice.osName} ${selectedDevice.osVersion}) for categories: ${payload.categories.join(', ')}`,
-          threadId: 'main-1',
-          traceId: `tr_init_${Date.now()}`,
-          sessionId: newId,
-          masked: false,
-        },
-      ],
-      crashes: [],
-      marks: [
-        {
-          id: `MK_${Date.now()}`,
-          timestamp: nowIso,
-          offsetMs: 0,
-          label: 'Session Initialized',
-          category: 'journey',
-          note: `User consent verified · ${payload.categories.length} metric categories enabled`,
-        },
-      ],
-      alerts: [],
-      cpuHotspots: [],
-      threadSamples: [
-        { tid: 1, name: 'main', state: 'RUNNABLE', cpuPercent: 11.4, cpuTimeMs: 420 },
-        { tid: 2, name: 'RenderThread', state: 'WAITING', cpuPercent: 4.8, cpuTimeMs: 180 },
-      ],
-      flameFrames: [
-        {
-          id: 'ff_root',
-          name: 'root (process)',
-          depth: 0,
-          startPct: 0,
-          widthPct: 100,
-          selfMs: 21,
-          totalMs: 420,
-          category: 'UI Thread',
-        },
-        {
-          id: 'ff_launch',
-          name: isIos ? '-[AppDelegate didFinishLaunchingWithOptions:]' : 'ActivityThread.handleBindApplication',
-          depth: 1,
-          startPct: 0,
-          widthPct: 78,
-          selfMs: 140,
-          totalMs: 328,
-          category: 'UI Thread',
-        },
-      ],
-      memoryByComponent: [
-        { component: isIos ? 'UIKit / Metal Buffers' : 'ART / Dalvik Heap', allocatedMb: 148, retainedMb: 112, sharePct: 44 },
-        { component: 'Native Allocations (C/C++)', allocatedMb: 112, retainedMb: 94, sharePct: 33 },
-        { component: 'Code & Shared Mapped', allocatedMb: 78, retainedMb: 78, sharePct: 23 },
-      ],
-      lifecycleEvents: [
-        {
-          id: `LC_${Date.now()}`,
-          timestamp: nowIso,
-          offsetMs: 0,
-          event: 'COLD_LAUNCH',
-          foreground: true,
-          detail: 'Process created and main activity attached',
-        },
-      ],
-      systemEvents: [
-        {
-          id: `SYS_${Date.now()}`,
-          timestamp: nowIso,
-          offsetMs: 0,
-          type: 'SCREEN_UNLOCK',
-          detail: `Foreground monitoring active via ${selectedDevice.connectionMode}`,
-        },
-      ],
-      perfettoTrace: generatePerfettoTraceForScenario(
-        selectedDevice,
-        'All Scenarios (Full Capture)',
-        payload.packageName || 'com.finbank.mobile',
-        payload.version || '5.2.0'
-      ),
-      notes: `Authorized custom session on ${selectedDevice.model}.`,
-    };
-
-    setIsStreaming(true);
-    setSessions((prev) => {
-      const next = [newSession, ...prev];
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore quota
+    const selectedDevice = devices.find((d) => d.deviceId === payload.deviceId);
+    if (!selectedDevice?.connected) {
+      setStreamNotice('That device is not connected. Plug in a phone and refresh devices, or replay the sample capture.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/profile/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: selectedDevice.osName === 'iOS' ? 'ios' : 'android',
+          serial: selectedDevice.deviceId,
+          packageName: payload.packageName,
+          appName: payload.appName,
+          version: payload.version,
+          name: payload.name,
+          categories: payload.categories,
+          authorizedConsent: payload.authorizedConsent,
+          samplingMode: settings.samplingMode,
+        }),
+      });
+      const body = (await res.json()) as SessionData & { error?: string };
+      if (!res.ok) {
+        setStreamNotice(body.error || 'Could not start profiling');
+        return;
       }
-      return next;
-    });
-    setActiveSessionId(newId);
-
-    const nextSettings: TelemetrySettings = {
-      ...settings,
-      auditLog: [
-        {
-          id: `AUD_${Date.now()}`,
-          timestamp: nowIso,
-          action: 'SESSION_AUTHORIZED',
-          actor: 'developer@local',
-          detail: `Consent verified & session ${newId} created on ${selectedDevice.model} (${payload.categories.join(', ')})`,
-        },
-        ...settings.auditLog,
-      ].slice(0, 50),
-    };
-    setSettings(nextSettings);
-
-    fetch('/api/sessions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newSession),
-    }).catch(() => undefined);
-    fetch('/api/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(nextSettings),
-    }).catch(() => undefined);
+      adoptMeasuredSession(body);
+    } catch {
+      setStreamNotice('Profiler API is unreachable.');
+    }
   };
 
-  const handleCaptureArtifact = (kind: 'screenshot' | 'system_trace'): { ok: boolean; message: string } => {
+  const handleCaptureArtifact = async (kind: 'screenshot' | 'system_trace'): Promise<{ ok: boolean; message: string }> => {
     if (kind === 'screenshot' && settings.disableScreenshots) {
       return {
         ok: false,
         message: 'Blocked by privacy policy: screenshot capture is disabled in Settings.',
+      };
+    }
+
+    if (activeSession.collector?.transport === 'adb') {
+      try {
+        const res = await fetch(kind === 'screenshot' ? '/api/profile/screenshot' : '/api/profile/trace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: activeSession.sessionId }),
+        });
+        const body = (await res.json()) as { error?: string; bytes?: number; file?: string };
+        if (!res.ok) return { ok: false, message: body.error || 'Device capture failed' };
+        const label = kind === 'screenshot' ? 'screenshot' : 'Perfetto trace';
+        return {
+          ok: true,
+          message: `Saved ${label} ${body.file} (${body.bytes} bytes) from ${activeSession.collector.serial}.`,
+        };
+      } catch {
+        return { ok: false, message: 'Profiler API is unreachable.' };
+      }
+    }
+
+    if (kind === 'system_trace' && activeSession.collectionSource === 'capture-replay') {
+      return {
+        ok: false,
+        message: 'Frame timings in this replay were parsed from gfxinfo. A Perfetto file is captured from a connected Android device.',
       };
     }
 
@@ -818,7 +706,7 @@ export default function App() {
       setActiveTab('perfetto');
       return {
         ok: true,
-        message: `Captured ${freshTrace.engine} trace (${freshTrace.traceId}) and opened Perfetto Trace inspector.`,
+        message: `Opened an illustrated ${freshTrace.engine} model (${freshTrace.traceId}). It is not a capture from a connected device.`,
       };
     }
 
@@ -891,6 +779,15 @@ export default function App() {
     }
     return { purgedIds, keptCount: kept.length };
   };
+
+  const deviceMatrix = useMemo(() => {
+    const map = new Map<string, DeviceInfo>();
+    for (const session of sessions) {
+      map.set(session.device.deviceId, { ...session.device, connected: false });
+    }
+    for (const device of devices) map.set(device.deviceId, device);
+    return [...map.values()];
+  }, [sessions, devices]);
 
   const currentNavLabel = NAV_ITEMS.find((i) => i.id === activeTab)?.label ?? 'Overview';
   const unackAlertCount = activeSession?.alerts.filter((a) => !a.acknowledged).length ?? 0;
@@ -1048,9 +945,12 @@ export default function App() {
               {activeTab === 'live' && (
                 <LiveProfilerView
                   session={activeSession}
-                  devices={devices}
+                  devices={deviceMatrix}
+                  deviceNotes={deviceNotes}
+                  streamNotice={streamNotice}
                   disableScreenshots={settings.disableScreenshots}
                   isStreaming={isStreaming}
+                  samplingMode={settings.samplingMode}
                   onStartStream={handleStartStream}
                   onPauseStream={handlePauseStream}
                   onStopAndSave={handleStopAndSave}
@@ -1060,6 +960,7 @@ export default function App() {
                   onChangeSampling={handleChangeSampling}
                   onCreateSession={handleCreateSession}
                   onCaptureArtifact={handleCaptureArtifact}
+                  onSessionReady={adoptMeasuredSession}
                 />
               )}
               {activeTab === 'cpu_memory' && <CpuMemoryView session={activeSession} />}
@@ -1093,7 +994,7 @@ export default function App() {
               )}
               {activeTab === 'settings' && (
                 <SettingsDevicesView
-                  devices={devices}
+                  devices={deviceMatrix}
                   session={activeSession}
                   settings={settings}
                   onSaveSettings={handleSaveSettings}

@@ -78,7 +78,9 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             <span className="mx-2 text-slate-300">·</span>
             hashuserid: {session.application.hashUserId}
             <span className="mx-2 text-slate-300">·</span>
-            Overhead: {session.monitoringOverheadCpuPct}% CPU / {session.monitoringOverheadRamMb} MB
+            {session.collector
+              ? `Collector ${session.collector.transport} · last sample ${session.collector.lastSampleDurationMs ?? '—'} ms · ${session.collector.overheadNote}`
+              : `Recorded example · overhead field ${session.monitoringOverheadCpuPct}% CPU / ${session.monitoringOverheadRamMb} MB`}
           </p>
         </div>
         <div className="flex items-center gap-2">

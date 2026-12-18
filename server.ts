@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_SETTINGS, SEED_DEVICES, SEED_SESSIONS } from './src/lib/seedSessions';
+import { DEFAULT_SETTINGS, SEED_SESSIONS } from './src/lib/seedSessions';
 import {
   computePercentiles,
   correlateIncidentTimeline,
@@ -11,7 +11,23 @@ import {
   filterSessionsByRetention,
   sanitizeTelemetryText,
 } from './src/lib/analytics';
-import type { LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
+import type { DeviceInfo, LogEntry, MetricPoint, SessionData, TelemetrySettings } from './src/lib/types';
+import {
+  attachProfileStore,
+  captureAndroidScreenshot,
+  captureAndroidTrace,
+  isProfiling,
+  listAndroidPackages,
+  pauseProfile,
+  resumeProfile,
+  scanHostDevices,
+  selfTestProfile,
+  startAndroidProfile,
+  startIosProfile,
+  startReplayProfile,
+  stopProfile,
+  withCollectorLock,
+} from './src/lib/collectors/profileLoop';
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_ROOT = path.resolve(process.cwd(), 'data', 'MobilePerformanceTool');
@@ -249,6 +265,19 @@ function readAllSessionsFromDisk(): SessionData[] {
   return sessions;
 }
 
+function readSessionFile(sessionId: string): SessionData | null {
+  const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const file = path.join(SESSIONS_DIR, safeId, 'session.json');
+  if (!fs.existsSync(file)) return null;
+  return backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData);
+}
+
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const item of [...current, ...incoming]) merged.set(item.id, item);
+  return [...merged.values()];
+}
+
 function readSettingsFromDisk(): TelemetrySettings {
   ensureStorageReady();
   try {
@@ -267,6 +296,11 @@ function writeSettingsToDisk(settings: TelemetrySettings): void {
 
 async function startServer(): Promise<void> {
   ensureStorageReady();
+  attachProfileStore({
+    readSession: readSessionFile,
+    writeSession: writeSessionToDisk,
+    readSettings: readSettingsFromDisk,
+  });
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
@@ -278,12 +312,125 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/sessions', (_req, res) => {
+  app.get('/api/sessions', async (_req, res) => {
+    const scanned = await scanHostDevices();
     res.json({
       sessions: readAllSessionsFromDisk(),
-      devices: SEED_DEVICES,
+      devices: scanned.devices,
+      deviceNotes: scanned.notes,
+      tools: scanned.tools,
       settings: readSettingsFromDisk(),
     });
+  });
+
+  app.get('/api/devices', async (_req, res) => {
+    res.json(await scanHostDevices());
+  });
+
+  app.get('/api/devices/:serial/apps', async (req, res) => {
+    try {
+      const apps = await listAndroidPackages(req.params.serial);
+      res.json({ apps });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to list apps' });
+    }
+  });
+
+  app.get('/api/profile/self-test', (_req, res) => {
+    const result = selfTestProfile();
+    res.json({
+      ok: result.sample.ok,
+      frames: result.frames,
+      sample: result.sample.ok ? result.sample.point : null,
+      warnings: result.sample.warnings,
+    });
+  });
+
+  app.post('/api/profile/replay', async (req, res) => {
+    try {
+      const session = await startReplayProfile(req.body ?? {});
+      res.json(session);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Replay failed' });
+    }
+  });
+
+  app.post('/api/profile/start', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { platform?: string };
+      const session = body.platform === 'ios' ? await startIosProfile(req.body) : await startAndroidProfile(req.body);
+      res.json(session);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Profile start failed' });
+    }
+  });
+
+  app.post('/api/profile/pause', async (req, res) => {
+    try {
+      res.json(await pauseProfile(String(req.body?.sessionId ?? '')));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Pause failed' });
+    }
+  });
+
+  app.post('/api/profile/resume', async (req, res) => {
+    try {
+      res.json(await resumeProfile(String(req.body?.sessionId ?? '')));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Resume failed' });
+    }
+  });
+
+  app.post('/api/profile/stop', async (req, res) => {
+    try {
+      const session = await stopProfile(String(req.body?.sessionId ?? ''));
+      if (!session) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
+      res.json(session);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Stop failed' });
+    }
+  });
+
+  app.post('/api/profile/screenshot', async (req, res) => {
+    const session = readSessionFile(String(req.body?.sessionId ?? ''));
+    if (!session?.collector || session.collector.transport !== 'adb' || !session.collector.serial) {
+      res.status(400).json({ error: 'Screenshots are taken from a connected Android session.' });
+      return;
+    }
+    if (readSettingsFromDisk().disableScreenshots) {
+      res.status(403).json({ error: 'Screenshot capture is disabled in Settings.' });
+      return;
+    }
+    try {
+      const png = await captureAndroidScreenshot(session.collector.serial);
+      const dir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'), 'attachments');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `screenshot_${Date.now()}.png`);
+      fs.writeFileSync(file, png);
+      res.json({ ok: true, bytes: png.length, file: path.basename(file) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Screenshot failed' });
+    }
+  });
+
+  app.post('/api/profile/trace', async (req, res) => {
+    const session = readSessionFile(String(req.body?.sessionId ?? ''));
+    if (!session?.collector || session.collector.transport !== 'adb' || !session.collector.serial) {
+      res.status(400).json({ error: 'Perfetto traces are captured from a connected Android session.' });
+      return;
+    }
+    try {
+      const dir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'), 'attachments');
+      fs.mkdirSync(dir, { recursive: true });
+      const dest = path.join(dir, `trace_${Date.now()}.pftrace`);
+      const pulled = await captureAndroidTrace(session.collector.serial, dest);
+      res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Perfetto capture failed' });
+    }
   });
 
   app.get('/api/sessions/:id', (req, res) => {
@@ -296,13 +443,27 @@ async function startServer(): Promise<void> {
     res.json(backfillSessionFromSeed(JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData));
   });
 
-  app.post('/api/sessions', (req, res) => {
+  app.post('/api/sessions', async (req, res) => {
     const body = req.body as SessionData;
     if (!body || typeof body.sessionId !== 'string' || !body.application) {
       res.status(400).json({ error: 'Invalid session payload' });
       return;
     }
-    writeSessionToDisk(body);
+    await withCollectorLock(body.sessionId, async () => {
+      if (isProfiling(body.sessionId)) {
+        const disk = readSessionFile(body.sessionId);
+        if (disk) {
+          if (body.metrics.length < disk.metrics.length) body.metrics = disk.metrics;
+          body.logs = mergeById(disk.logs, body.logs);
+          body.marks = mergeById(disk.marks, body.marks);
+          if (body.alerts.length < disk.alerts.length) body.alerts = disk.alerts;
+          body.status = disk.status;
+          body.endTime = disk.endTime;
+          body.collector = disk.collector ?? body.collector;
+        }
+      }
+      writeSessionToDisk(body);
+    });
     res.json({ saved: true, sessionId: body.sessionId });
   });
 
@@ -386,39 +547,45 @@ async function startServer(): Promise<void> {
 
     if (payload.metric) {
       const last = target.metrics[target.metrics.length - 1];
+      const metric = payload.metric;
+      if (!last && (metric.appCpuPercent == null || metric.appMemoryMb == null || metric.fps == null)) {
+        res.status(400).json({ error: 'First ingest sample must include appCpuPercent, appMemoryMb, and fps. Missing fields are not invented.' });
+        return;
+      }
       const nextOffset = (last?.offsetMs ?? 0) + target.samplingIntervalMs;
       const point: MetricPoint = {
         timestamp: new Date().toISOString(),
-        offsetMs: payload.metric.offsetMs ?? nextOffset,
-        appCpuPercent: Number(payload.metric.appCpuPercent ?? last?.appCpuPercent ?? 24),
-        deviceCpuPercent: payload.metric.deviceCpuPercent ?? last?.deviceCpuPercent ?? 110,
-        threads: Number(payload.metric.threads ?? last?.threads ?? 130),
-        appMemoryMb: Number(payload.metric.appMemoryMb ?? last?.appMemoryMb ?? 380),
-        deviceMemoryMb: payload.metric.deviceMemoryMb ?? last?.deviceMemoryMb ?? 4800,
-        dalvikMemoryMb: payload.metric.dalvikMemoryMb ?? last?.dalvikMemoryMb ?? 210,
-        nativeMemoryMb: payload.metric.nativeMemoryMb ?? last?.nativeMemoryMb ?? 170,
-        heapUsedMb: Number(payload.metric.heapUsedMb ?? last?.heapUsedMb ?? 160),
-        heapAllocatedMb: Number(payload.metric.heapAllocatedMb ?? last?.heapAllocatedMb ?? 240),
-        gcCount: Number(payload.metric.gcCount ?? 0),
-        gcPauseMs: Number(payload.metric.gcPauseMs ?? 0),
-        fps: Number(payload.metric.fps ?? last?.fps ?? 58),
-        renderJanks: Number(payload.metric.renderJanks ?? 0),
-        layoutMeasureMs: Number(payload.metric.layoutMeasureMs ?? 8),
-        drawTimeMs: Number(payload.metric.drawTimeMs ?? 4),
-        inputEventsMs: Number(payload.metric.inputEventsMs ?? 2),
-        animationsMs: Number(payload.metric.animationsMs ?? 9),
-        networkUploadKb: Number(payload.metric.networkUploadKb ?? 12),
-        networkDownloadKb: Number(payload.metric.networkDownloadKb ?? 48),
-        energyScore: Number(payload.metric.energyScore ?? last?.energyScore ?? 85),
-        batteryPercent: Number(payload.metric.batteryPercent ?? last?.batteryPercent ?? 84),
-        batteryTempC: Number(payload.metric.batteryTempC ?? last?.batteryTempC ?? 32.1),
-        thermalState: payload.metric.thermalState ?? last?.thermalState ?? 'nominal',
-        chargingState: payload.metric.chargingState ?? last?.chargingState ?? 'discharging',
-        networkType: payload.metric.networkType ?? last?.networkType ?? '5G',
-        networkSpeedMbps: Number(payload.metric.networkSpeedMbps ?? last?.networkSpeedMbps ?? 95),
-        activeScreen: payload.metric.activeScreen ?? last?.activeScreen ?? 'Dashboard',
+        offsetMs: metric.offsetMs ?? nextOffset,
+        appCpuPercent: Number(metric.appCpuPercent ?? last?.appCpuPercent),
+        deviceCpuPercent: metric.deviceCpuPercent !== undefined ? metric.deviceCpuPercent : last?.deviceCpuPercent ?? null,
+        threads: metric.threads !== undefined ? Number(metric.threads) : last?.threads ?? null,
+        appMemoryMb: Number(metric.appMemoryMb ?? last?.appMemoryMb),
+        deviceMemoryMb: metric.deviceMemoryMb !== undefined ? metric.deviceMemoryMb : last?.deviceMemoryMb ?? null,
+        dalvikMemoryMb: metric.dalvikMemoryMb !== undefined ? metric.dalvikMemoryMb : last?.dalvikMemoryMb ?? null,
+        nativeMemoryMb: metric.nativeMemoryMb !== undefined ? metric.nativeMemoryMb : last?.nativeMemoryMb ?? null,
+        heapUsedMb: Number(metric.heapUsedMb ?? last?.heapUsedMb ?? metric.appMemoryMb ?? last?.appMemoryMb),
+        heapAllocatedMb: Number(metric.heapAllocatedMb ?? last?.heapAllocatedMb ?? metric.appMemoryMb ?? last?.appMemoryMb),
+        gcCount: Number(metric.gcCount ?? 0),
+        gcPauseMs: Number(metric.gcPauseMs ?? 0),
+        fps: Number(metric.fps ?? last?.fps),
+        renderJanks: Number(metric.renderJanks ?? last?.renderJanks ?? 0),
+        layoutMeasureMs: Number(metric.layoutMeasureMs ?? last?.layoutMeasureMs ?? 0),
+        drawTimeMs: Number(metric.drawTimeMs ?? last?.drawTimeMs ?? 0),
+        inputEventsMs: Number(metric.inputEventsMs ?? last?.inputEventsMs ?? 0),
+        animationsMs: Number(metric.animationsMs ?? last?.animationsMs ?? 0),
+        networkUploadKb: metric.networkUploadKb !== undefined ? Number(metric.networkUploadKb) : last?.networkUploadKb ?? null,
+        networkDownloadKb: metric.networkDownloadKb !== undefined ? Number(metric.networkDownloadKb) : last?.networkDownloadKb ?? null,
+        energyScore: Number(metric.energyScore ?? last?.energyScore ?? 0),
+        batteryPercent: Number(metric.batteryPercent ?? last?.batteryPercent ?? 0),
+        batteryTempC: Number(metric.batteryTempC ?? last?.batteryTempC ?? 0),
+        thermalState: metric.thermalState ?? last?.thermalState ?? 'nominal',
+        chargingState: metric.chargingState ?? last?.chargingState ?? 'discharging',
+        networkType: metric.networkType ?? last?.networkType ?? 'Offline',
+        networkSpeedMbps: metric.networkSpeedMbps !== undefined ? Number(metric.networkSpeedMbps) : last?.networkSpeedMbps ?? null,
+        activeScreen: metric.activeScreen ?? last?.activeScreen ?? 'Unknown',
       };
       target.metrics.push(point);
+      target.collectionSource = target.collectionSource ?? 'sdk-ingest';
     }
 
     if (payload.log && payload.log.message) {

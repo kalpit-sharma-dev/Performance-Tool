@@ -15,8 +15,10 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
   const maxTemp = metrics.length ? Math.max(...metrics.map((m) => m.batteryTempC)) : 0;
   const drainPct = first && latest ? Math.max(0, first.batteryPercent - latest.batteryPercent) : 0;
 
-  const totalUploadKb = metrics.reduce((s, m) => s + m.networkUploadKb, 0);
-  const totalDownloadKb = metrics.reduce((s, m) => s + m.networkDownloadKb, 0);
+  const uploadSamples = metrics.map((m) => m.networkUploadKb).filter((value): value is number => typeof value === 'number');
+  const downloadSamples = metrics.map((m) => m.networkDownloadKb).filter((value): value is number => typeof value === 'number');
+  const totalUploadKb = uploadSamples.reduce((sum, value) => sum + value, 0);
+  const totalDownloadKb = downloadSamples.reduce((sum, value) => sum + value, 0);
   const apiPercentiles = computePercentiles(session.apis.map((a) => a.durationMs));
   const maxApiMs = Math.max(500, ...session.apis.map((a) => a.durationMs));
 
@@ -89,7 +91,7 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             {apiPercentiles.p95} ms <span className="text-xs font-normal text-slate-500">P95</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            DL {(totalDownloadKb / 1024).toFixed(2)} MB · UL {(totalUploadKb / 1024).toFixed(2)} MB · {latest?.networkType ?? '5G'}
+            DL {downloadSamples.length ? `${(totalDownloadKb / 1024).toFixed(2)} MB` : 'UNAVAIL'} · UL {uploadSamples.length ? `${(totalUploadKb / 1024).toFixed(2)} MB` : 'UNAVAIL'} · {latest?.networkType ?? 'Unknown'}
           </p>
         </div>
       </div>

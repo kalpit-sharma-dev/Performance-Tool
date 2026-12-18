@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_SETTINGS } from '../seedSessions';
+import {
+  parseAdbDevices,
+  parseAndroidSample,
+  parseCpuinfo,
+  parseCpuThreads,
+  parseGetprop,
+  perCorePercent,
+} from './androidParse';
+import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
+import { attachProfileStore, startReplayProfile, stopProfile } from './profileLoop';
+import { buildReplaySample, expectedReplayPoint } from './replayCapture';
+
+test('adb device list keeps unauthorized devices out of the connected set', () => {
+  const rows = parseAdbDevices(`List of devices attached
+emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:1
+R5CW12345              device usb:1-1 product:husky model:Pixel_9_Pro device:husky transport_id:2
+R5CW99999              unauthorized usb:1-2 transport_id:3
+`);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].serial, 'R5CW12345');
+  assert.equal(rows[1].model, 'Pixel 9 Pro');
+  assert.equal(rows[1].usb, true);
+  assert.equal(rows[0].emulator, true);
+  assert.equal(rows[2].state, 'unauthorized');
+});
+
+test('cpuinfo sums the app process and its following thread rows', () => {
+  const text = `12% 10/com.example.mobile: 8% user + 4% kernel
+  + 6% 11/RenderThread: 4% user + 2% kernel
+  3% 12/system_server: 2% user + 1% kernel
+  + 1% 13/binder:1: 1% user + 0% kernel
+48% TOTAL: 20% user + 10% kernel`;
+  const parsed = parseCpuinfo(text, 'com.example.mobile');
+  assert.equal(parsed.appCpuPercent, 12);
+  assert.equal(parsed.deviceCpuPercent, 48);
+  const threads = parseCpuThreads(text, 'com.example.mobile', 1000);
+  assert.deepEqual(
+    threads.map((thread) => [thread.name, thread.cpuPercent]),
+    [
+      ['process', 12],
+      ['RenderThread', 6],
+    ]
+  );
+});
+
+test('per-core percentages come from /proc/stat deltas', () => {
+  const prev = 'cpu0 1000 0 0 1000 0 0 0 0\ncpu1 1000 0 0 1000 0 0 0 0';
+  const curr = 'cpu0 1040 0 0 1060 0 0 0 0\ncpu1 1010 0 0 1090 0 0 0 0';
+  assert.deepEqual(perCorePercent(prev, curr), [40, 10]);
+  assert.equal(perCorePercent(null, curr), null);
+});
+
+test('replay capture parses fps, render, cpu, and memory for every frame', () => {
+  for (let index = 0; index < 8; index += 1) {
+    const expected = expectedReplayPoint(index);
+    const parsed = parseAndroidSample(buildReplaySample(index));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) continue;
+    assert.equal(parsed.point.appCpuPercent, expected.appCpuPercent);
+    assert.equal(parsed.point.deviceCpuPercent, expected.deviceCpuPercent);
+    assert.equal(parsed.point.fps, expected.fps);
+    assert.equal(parsed.point.renderJanks, expected.renderJanks);
+    assert.equal(parsed.point.layoutMeasureMs, expected.layoutMeasureMs);
+    assert.equal(parsed.point.drawTimeMs, expected.drawTimeMs);
+    assert.equal(parsed.point.inputEventsMs, expected.inputEventsMs);
+    assert.equal(parsed.point.animationsMs, expected.animationsMs);
+    assert.equal(parsed.point.appMemoryMb, expected.appMemoryMb);
+    assert.equal(parsed.point.dalvikMemoryMb, expected.javaMb);
+    assert.equal(parsed.point.nativeMemoryMb, expected.nativeMb);
+    assert.equal(parsed.point.heapUsedMb, expected.heapUsedMb);
+    assert.equal(parsed.point.heapAllocatedMb, expected.heapAllocatedMb);
+    assert.equal(parsed.point.activeScreen, expected.screen);
+    assert.equal(parsed.point.batteryPercent, expected.batteryPercent);
+    assert.equal(parsed.point.batteryTempC, expected.batteryTempC);
+    assert.equal(parsed.point.thermalState, expected.thermalState);
+    assert.equal(parsed.point.threads, expected.threads);
+    assert.deepEqual(parsed.point.perCoreCpuPercent, expected.perCoreCpuPercent);
+    assert.equal(parsed.point.networkUploadKb, expected.networkUploadKb);
+    assert.equal(parsed.point.networkDownloadKb, expected.networkDownloadKb);
+    assert.equal(parsed.point.networkSpeedMbps, expected.networkSpeedMbps);
+    assert.equal(parsed.point.networkType, 'Wi-Fi');
+    assert.ok(parsed.point.energyScore > 0);
+    assert.ok(parsed.memoryByComponent.some((slice) => slice.component === 'Java Heap' && slice.allocatedMb > 0));
+    assert.ok(parsed.threadSamples.some((thread) => thread.name === 'RenderThread' && thread.cpuPercent > 0));
+  }
+});
+
+test('a sample without frame stats is rejected instead of inventing fps', () => {
+  const raw = buildReplaySample(0);
+  raw.gfxinfo = '';
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.ok(parsed.warnings.some((warning) => warning.toLowerCase().includes('gfxinfo')));
+});
+
+test('getprop and ios dumps keep only values the tool actually read', () => {
+  const props = parseGetprop('[ro.product.model]: [Pixel 9 Pro]\n[ro.build.version.release]: [15]');
+  assert.equal(props['ro.product.model'], 'Pixel 9 Pro');
+  assert.equal(props['ro.build.version.release'], '15');
+
+  const info = parseKeyValueDump('UniqueDeviceID: 00008030-001A\nDeviceName: Bench iPhone\nProductVersion: 18.2\nCPUArchitecture: arm64e');
+  const battery = parseKeyValueDump('BatteryCurrentCapacity: 86');
+  const device = deviceFromIosInfo(info, battery);
+  assert.equal(device.deviceId, '00008030-001A');
+  assert.equal(device.osName, 'iOS');
+  assert.equal(device.capabilities.frameJank, 'unavailable');
+  assert.equal(device.capabilities.appCpu, 'unavailable');
+  assert.equal(iosBatteryPercent(battery), 86);
+  assert.deepEqual(parseIosDeviceList('00008030-001A\n\nnot-a-udid\n'), ['00008030-001A']);
+});
+
+test('replay profile session stores the parsed first sample', async () => {
+  const sessions = new Map<string, import('../types').SessionData>();
+  attachProfileStore({
+    readSession(id) {
+      return sessions.get(id) ?? null;
+    },
+    writeSession(session) {
+      sessions.set(session.sessionId, session);
+    },
+    readSettings: () => DEFAULT_SETTINGS,
+  });
+  const session = await startReplayProfile({ name: 'Parser replay check', samplingMode: 'low' });
+  try {
+    assert.equal(session.collectionSource, 'capture-replay');
+    assert.equal(session.metrics.length >= 1, true);
+    assert.equal(session.metrics[0].fps, 60);
+    assert.equal(session.metrics[0].appCpuPercent, 18);
+    assert.equal(session.metrics[0].renderJanks, 0);
+    assert.ok(session.metrics[0].appMemoryMb > 300);
+    assert.equal(session.metrics[0].activeScreen, 'LoginActivity');
+    assert.ok((session.threadSamples ?? []).some((thread) => thread.name === 'RenderThread'));
+    assert.ok((session.memoryByComponent ?? []).some((slice) => slice.component === 'Graphics'));
+    assert.equal(session.lifecycleEvents?.[0]?.event, 'LoginActivity');
+    assert.equal(session.application.coldStartMs, 0);
+  } finally {
+    await stopProfile(session.sessionId);
+  }
+});

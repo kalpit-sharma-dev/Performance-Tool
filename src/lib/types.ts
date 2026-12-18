@@ -65,7 +65,9 @@ export interface MetricPoint {
   offsetMs: number;
   appCpuPercent: number;
   deviceCpuPercent: number | null;
-  threads: number;
+  threads: number | null;
+  /** Per-core utilization, 0–100, measured from /proc/stat deltas. Absent when not collected. */
+  perCoreCpuPercent?: number[] | null;
   appMemoryMb: number;
   deviceMemoryMb: number | null;
   dalvikMemoryMb: number | null;
@@ -80,15 +82,15 @@ export interface MetricPoint {
   drawTimeMs: number;
   inputEventsMs: number;
   animationsMs: number;
-  networkUploadKb: number;
-  networkDownloadKb: number;
+  networkUploadKb: number | null;
+  networkDownloadKb: number | null;
   energyScore: number;
   batteryPercent: number;
   batteryTempC: number;
   thermalState: ThermalState;
   chargingState: 'charging' | 'discharging' | 'full';
   networkType: NetworkType;
-  networkSpeedMbps: number;
+  networkSpeedMbps: number | null;
   activeScreen: string;
 }
 
@@ -489,9 +491,22 @@ export interface PerfettoTraceData {
   counters: PerfettoCounterTrack[];
 }
 
+export type CollectionSource = 'recorded-example' | 'adb' | 'ios' | 'sdk-ingest' | 'capture-replay';
+
+export interface CollectorState {
+  transport: 'adb' | 'ios' | 'capture-replay';
+  serial: string | null;
+  packageName: string;
+  lastSampleDurationMs: number | null;
+  overheadNote: string;
+}
+
 export interface SessionData {
   schemaVersion: string;
   sessionId: string;
+  /** Where the samples came from. Recorded examples are not live device reads. */
+  collectionSource?: CollectionSource;
+  collector?: CollectorState;
   name: string;
   startTime: string;
   endTime: string | null;
