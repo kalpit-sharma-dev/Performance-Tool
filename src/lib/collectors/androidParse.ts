@@ -1,5 +1,5 @@
 import type { DeviceComponentReading, JankFrame, MemoryComponentSlice, MetricPoint, ThermalState, ThreadCpuSample } from '../types';
-import { parseFrameHistogram, parseFrameTimeHistogram, type FrameHistogram } from './androidEvents';
+import { parseAndroidDuration, parseFrameHistogram, parseFrameTimeHistogram, type FrameHistogram } from './androidEvents';
 import { classifyRadio, componentReadingsForSample, parseGraphicsCounters, parseSignalDbm } from './deviceComponents';
 
 type ChargingState = MetricPoint['chargingState'];
@@ -418,9 +418,8 @@ export function parseGfxinfo(
 
   const framesMatch = text.match(/Total frames rendered:\s+(\d+)/i);
   const jankMatch = text.match(/Janky frames:\s+(\d+)/i);
-  const sinceMatch = text.match(/Stats since:\s+(\d+)\s*ms/i);
   const framesRendered = framesMatch ? Number(framesMatch[1]) : null;
-  const windowMs = sinceMatch ? Number(sinceMatch[1]) : intervalMs;
+  const windowMs = parseGfxWindowMs(text) ?? intervalMs;
 
   let fps: number | null = null;
   if (framesRendered === null) {
@@ -581,11 +580,58 @@ export function parseBatteryCurrentMa(text: string): number | null {
 }
 
 export function parseBatteryVoltageMv(text: string): number | null {
-  const match = text.match(/\bvoltage:\s*(-?\d+(?:\.\d+)?)/i);
+  const match = text.match(/\bvoltage(?:_now)?:\s*(-?\d+(?:\.\d+)?)/i);
   if (!match) return null;
   const raw = Number(match[1]);
   if (!Number.isFinite(raw) || raw <= 0) return null;
+  if (raw >= 100_000) return Math.round(raw / 1000);
   return raw < 20 ? Math.round(raw * 1000) : Math.round(raw);
+}
+
+/** gfxinfo `Stats since` as milliseconds. Accepts `5432ms ago`, `2s500ms`, and a nanosecond count. */
+export function parseGfxWindowMs(text: string): number | null {
+  const line = text.match(/Stats since:\s*([^\n]+)/i)?.[1];
+  if (!line) return null;
+  const nanos = line.match(/(\d+)\s*ns\b/i);
+  if (nanos && !/ms/i.test(line)) return Math.max(1, Math.round(Number(nanos[1]) / 1e6));
+  const compact = line.replace(/\s*ago\s*$/i, '').replace(/\s+/g, '');
+  const duration = parseAndroidDuration(compact);
+  if (duration != null && duration > 0) return duration;
+  const plain = line.match(/(\d+)\s*ms/i);
+  return plain ? Number(plain[1]) : null;
+}
+
+/** Thread count from `THREADS: 120`, including the spaces `wc -l` prints. */
+export function parseThreadCount(text: string): number | null {
+  const threads = Number(text.match(/THREADS:\s*(\d+)/)?.[1] ?? '');
+  return Number.isFinite(threads) && threads > 0 ? threads : null;
+}
+
+/**
+ * Cumulative per-UID bytes from `dumpsys netstats` lines that name the uid and the counters.
+ * The same iface and totals are counted once. History buckets that omit the uid are ignored.
+ */
+export function parseUidNetBytes(text: string, uid: number): { rx: number; tx: number } | null {
+  if (!Number.isFinite(uid) || uid <= 0) return null;
+  const uidRe = new RegExp(`\\buid=${uid}(?!\\d)`);
+  const seen = new Set<string>();
+  let rx = 0;
+  let tx = 0;
+  let found = false;
+  for (const line of text.split(/\n/)) {
+    if (!uidRe.test(line)) continue;
+    const rxMatch = line.match(/\brxBytes=(\d+)/) ?? line.match(/\brb=(\d+)/);
+    const txMatch = line.match(/\btxBytes=(\d+)/) ?? line.match(/\btb=(\d+)/);
+    if (!rxMatch && !txMatch) continue;
+    const iface = line.match(/\biface=(\S+)/)?.[1] ?? '';
+    const key = `${iface}:${rxMatch?.[1] ?? ''}:${txMatch?.[1] ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found = true;
+    rx += Number(rxMatch?.[1] ?? 0);
+    tx += Number(txMatch?.[1] ?? 0);
+  }
+  return found ? { rx, tx } : null;
 }
 
 export function parseCpuFreqMhz(text: string): number | null {
@@ -646,12 +692,13 @@ export function parseThermal(text: string, tempC: number | null): { state: Therm
 }
 
 export function parseResumedScreen(activity: string, packageName: string): { screen: string; warnings: string[] } {
-  const match = activity.match(/(?:topResumedActivity|mResumedActivity)[^\n]*\s([\w.]+)\/(\.?)([\w$]+)/);
+  const match = activity.match(/(?:topResumedActivity|mResumedActivity)[^\n]*\s([\w.]+)\/([^\s}]+)/);
   if (!match) {
     return { screen: 'Unknown', warnings: ['No resumed activity was visible in dumpsys activity'] };
   }
   const pkg = match[1];
-  const screen = match[3];
+  const className = match[2].replace(/^\./, '');
+  const screen = className.split('.').filter(Boolean).pop() ?? className;
   const warnings = pkg === packageName ? [] : [`Foreground activity ${pkg}/${screen} is not ${packageName}`];
   return { screen, warnings };
 }
@@ -790,9 +837,9 @@ export function parseAndroidSample(raw: AndroidRawSample): ParsedAndroidSample |
     raw.netTxBytes !== null &&
     raw.prevNetRxBytes !== null &&
     raw.prevNetTxBytes !== null &&
-    raw.intervalMs > 0
+    (raw.appElapsedMs != null && raw.appElapsedMs >= 50 ? raw.appElapsedMs : raw.intervalMs) > 0
   ) {
-    const seconds = raw.intervalMs / 1000;
+    const seconds = (raw.appElapsedMs != null && raw.appElapsedMs >= 50 ? raw.appElapsedMs : raw.intervalMs) / 1000;
     downloadKb = round(Math.max(0, raw.netRxBytes - raw.prevNetRxBytes) / 1024 / seconds, 2);
     uploadKb = round(Math.max(0, raw.netTxBytes - raw.prevNetTxBytes) / 1024 / seconds, 2);
   } else {

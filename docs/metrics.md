@@ -4,28 +4,28 @@ A value is stored only when the device command or the app’s own post contained
 
 | Signal | Android over USB | Sample replay | iPhone |
 |---|---|---|---|
-| FPS and janky frames | `dumpsys gfxinfo` | Same parser | Core Animation FPS from pymobiledevice3. Jank counts stay empty |
-| Layout, draw, input, animation time | `gfxinfo` `PROFILEDATA`, milliseconds | Same parser | Uncollected |
+| FPS and janky frames | `dumpsys gfxinfo <package> framestats`. FPS is total frames divided by the `Stats since` window (`2s500ms` and `5432ms ago` both count). The summary is reset after each sample | Same parser | Core Animation FPS from pymobiledevice3. Jank counts stay empty |
+| Layout, draw, input, animation time | `gfxinfo framestats` `PROFILEDATA`, milliseconds | Same parser | Uncollected |
 | Frame-time percentiles | 50th, 90th, 95th, and 99th percentile, plus missed vsync, slow UI thread, slow bitmap uploads, and slow draw commands when those lines exist | Same parser | Uncollected |
 | App CPU % | Delta of `utime` + `stime` in `/proc/<pid>/stat` for every process whose command line is the package or `package:…`, divided by the wall time since the previous sample. 100% is one full core, so the value can exceed 100. The first sample falls back to `dumpsys cpuinfo`, including a process row that starts with `+` because Android marks a newly seen process that way. Thread rows are not added on top of the process row | Same parser. The sample capture has no `/proc/<pid>/stat`, so it keeps the cpuinfo process row | `sysmon` `cpuUsage` for the matched process. It can exceed 100 |
 | Device CPU % | Delta of the aggregate `cpu` line in `/proc/stat`, 0–100. Idle is the only time left out, so iowait counts as used, the same way the `TOTAL` row does. The first sample, before a delta exists, uses that `TOTAL` row | Same parser, from the two `/proc/stat` snapshots in the capture | `sysmon system` `CPUUsage` when that field is present |
 | Per-core CPU % | Delta of two `/proc/stat` reads. Empty on the first sample | Same parser | Uncollected |
-| Thread count and per-thread CPU | `/proc/<pid>/task` and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Per-thread CPU stays empty |
+| Thread count and per-thread CPU | `/proc/<pid>/task` (the `wc` padding is ignored) and `cpuinfo` thread rows | Same parser | Thread count from sysmon. Per-thread CPU stays empty |
 | App memory | `dumpsys meminfo` PSS | Same parser | `physFootprint` in MB |
 | Java heap and native heap | meminfo heap lines. PSS is not copied into the heap fields | Same parser | Uncollected |
 | View and Activity counts | meminfo `Views` and `Activities` | Same parser | Uncollected |
-| Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10 | Same parser | libimobiledevice battery domain. Temperature is centi-celsius when the value is in that range |
+| Battery %, temperature, charging | `dumpsys battery`. Temperature is the reported value divided by 10. Current and voltage fall back to `/sys/class/power_supply/battery/current_now` and `voltage_now` when the dump omits them. Current at 10000 or above is microamps. Voltage at 100000 or above is microvolts | Same parser | libimobiledevice battery domain. Temperature is centi-celsius when the value is in that range |
 | Thermal state | `dumpsys thermalservice` when it returns a status. Otherwise estimated from battery temperature, and the log says so | Same parser | Uncollected |
 | App battery mAh | `dumpsys batterystats <package>` about every fifth sample | Not in the sample capture | Uncollected |
-| Network type and link speed | `dumpsys wifi`, or the cellular generation from `dumpsys telephony.registry` (2G, 3G, 4G, 5G, and 6G only when the radio name is 6G). An unknown code is left empty | Same parser | Baseband tokens in syslog, such as LTE, NR, EDGE, or WCDMA |
-| Upload and download | UID byte counters (`xt_qtaguid`, then `uid_stat`). A rate exists after two samples | Same parser | `network-statistics` byte counters for the process. A rate exists after two samples |
+| Network type and link speed | `dumpsys wifi` (including a `WifiInfo` RSSI line), or the cellular generation from `dumpsys telephony.registry` (2G, 3G, 4G, 5G, and 6G only when the radio name is 6G). An unknown code is left empty | Same parser | Baseband tokens in syslog, such as LTE, NR, EDGE, or WCDMA |
+| Upload and download | UID byte counters (`xt_qtaguid`, then `uid_stat`, then `dumpsys netstats` lines that name the uid and `rxBytes`/`txBytes`). The rate uses the time since the previous sample | Same parser | `network-statistics` byte counters for the process. A rate exists after two samples |
 | API call latency | Completed OkHttp, Volley, Cronet, and HttpURLConnection log lines, or `POST /api/ingest` | Not in the sample capture | Syslog lines that include a URL and a duration, or `POST /api/ingest` |
-| Foreground screen | Resumed activity | Recorded activity names | Uncollected |
+| Foreground screen | Resumed activity. A full class name such as `com.app/com.app.MainActivity` keeps `MainActivity` | Recorded activity names | Uncollected |
 | Activity display time | `ActivityTaskManager: Displayed`. The first time is cold start. A later time is warm start. Hot start stays empty until a log says so | Not in the sample capture | Uncollected |
 | Logs | `logcat` warning, error, and crash buffer for the package. Tokens, passwords, and card numbers are masked | Lines from the capture | `idevicesyslog` lines for the bundle id |
 | ANR and fatal crashes | `ANR in <package>`, `Input dispatching timed out`, and `FATAL EXCEPTION` with the following stack | Not in the sample capture | Syslog lines for the bundle that say the app terminated or name a fatal signal |
 | Screen on, network change, low memory | Matching logcat lines, stored as system events | Not in the sample capture | Uncollected |
-| App file I/O | `/proc/<pid>/io` read and write byte deltas | Not in the sample capture | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
+| App file I/O | `/proc/<pid>/io` read and write byte deltas, divided by the time since the previous sample. Empty when the phone denies that file | Not in the sample capture | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | Screenshot | `screencap` on demand | Not part of the replay | pymobiledevice3 screenshot on demand |
 | System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | pymobiledevice3 stackshot JSON on demand |
 | Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain | Same estimate | sysmon `powerScore` when the snapshot includes it |

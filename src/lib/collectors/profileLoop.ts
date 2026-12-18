@@ -19,6 +19,8 @@ import {
   parseAdbDevices,
   parseAndroidSample,
   parseAppCpuTicks,
+  parseThreadCount,
+  parseUidNetBytes,
   parsePmPackageList,
   parseLauncherComponent,
   parseCpuCoreCount,
@@ -487,9 +489,11 @@ async function readAndroidSample(
       'echo ---PROCMEM---',
       'cat /proc/meminfo',
       'echo ---GFXINFO---',
-      `dumpsys gfxinfo ${packageName}`,
+      `dumpsys gfxinfo ${packageName} framestats`,
       'echo ---BATTERY---',
       'dumpsys battery',
+      'echo "current now: $(cat /sys/class/power_supply/battery/current_now 2>/dev/null)"',
+      'echo "voltage_now: $(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)"',
       'echo ---ACTIVITY---',
       'dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" | head -n 5',
       'echo ---THERMAL---',
@@ -512,6 +516,7 @@ async function readAndroidSample(
       'rx=""; tx=""',
       'if [ -n "$uid" ] && [ -r /proc/net/xt_qtaguid/stats ]; then rx=$(awk -v u="$uid" \'$4==u {s+=$6} END {print s+0}\' /proc/net/xt_qtaguid/stats); tx=$(awk -v u="$uid" \'$4==u {s+=$8} END {print s+0}\' /proc/net/xt_qtaguid/stats); fi',
       'if [ -z "$rx" ] && [ -n "$uid" ] && [ -r "/proc/uid_stat/$uid/tcp_rcv" ]; then rx=$(cat /proc/uid_stat/$uid/tcp_rcv); tx=$(cat /proc/uid_stat/$uid/tcp_snd); fi',
+      'if [ -z "$rx" ] && [ -n "$uid" ]; then dumpsys netstats | awk -v u="$uid" \'$0 ~ ("uid=" u "([^0-9]|$)") && /rxBytes=|txBytes=/ { print }\' | head -n 40; fi',
       'echo "NETBYTES:${rx}:${tx}"',
       'echo ---DISPLAY---',
       'dumpsys display | grep -E "fps=|refreshRate|renderFrameRate" | head -n 15',
@@ -521,13 +526,16 @@ async function readAndroidSample(
       'dumpsys sensorservice | grep -E "Sensor List:|Active sensors:|name:|type:|minDelay:|power:|sampling_period|batching period|minRate=|maxRate=" | head -n 200',
       'echo ---CPUFREQ---',
       'for c in /sys/devices/system/cpu/cpu[0-9]*; do if [ -r "$c/cpufreq/scaling_cur_freq" ]; then cat "$c/cpufreq/scaling_cur_freq"; fi; done',
-    ].join('\n')
+    ].join('\n'),
+    20000
   );
   const sections = splitMarkedSections(`\n${blob}`);
   const proc = sections.PROC ?? '';
   const pid = Number(proc.match(/PID:(\d+)/)?.[1] ?? '');
-  const threads = Number(proc.match(/THREADS:(\d+)/)?.[1] ?? '');
+  const threads = parseThreadCount(proc);
   const net = proc.match(/NETBYTES:(\d+):(\d+)/);
+  const uid = Number(proc.match(/UID:(\d+)/)?.[1] ?? '');
+  const netstats = net ? null : parseUidNetBytes(proc, uid);
   await execCommand(adbBin(), ['-s', serial, 'shell', 'dumpsys', 'gfxinfo', packageName, 'reset'], 4000);
 
   return {
@@ -547,14 +555,14 @@ async function readAndroidSample(
     clkTck: Number(proc.match(/CLK:(\d+)/)?.[1] ?? 100),
     wifi: sections.WIFI ?? '',
     telephony: sections.TELEPHONY ?? '',
-    threadCount: Number.isFinite(threads) && threads > 0 ? threads : null,
+    threadCount: threads,
     pid: Number.isFinite(pid) && pid > 0 ? pid : null,
     refreshHz: parseRefreshHz(sections.DISPLAY ?? '') ?? undefined,
     procIo: sections.PROCIO ?? '',
     sensors: sections.SENSORS ?? '',
     cpuFreq: sections.CPUFREQ ?? '',
-    netRxBytes: net ? Number(net[1]) : null,
-    netTxBytes: net ? Number(net[2]) : null,
+    netRxBytes: net ? Number(net[1]) : netstats ? netstats.rx : null,
+    netTxBytes: net ? Number(net[2]) : netstats ? netstats.tx : null,
     prevNetRxBytes: prev.rx,
     prevNetTxBytes: prev.tx,
   };
@@ -594,7 +602,7 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   if (parsed.pid && session.application.pid !== parsed.pid) session.application.pid = parsed.pid;
   session.threadSamples = parsed.threadSamples;
   session.memoryByComponent = parsed.memoryByComponent;
-  applyProcIo(job, session, raw.procIo ?? '');
+  applyProcIo(job, session, raw.procIo ?? '', raw.appElapsedMs);
   if (job.samplesTaken % 5 === 0) {
     const mah = await readAppBatteryMah(serial, job.packageName);
     if (mah != null) point.appBatteryMah = mah;
@@ -612,7 +620,7 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   await appendLogcat(job, session, serial, offsetMs);
 }
 
-function applyProcIo(job: ActiveJob, session: SessionData, text: string): void {
+function applyProcIo(job: ActiveJob, session: SessionData, text: string, elapsedMs?: number | null): void {
   const current = parseProcIo(text);
   const previous = {
     readBytes: job.prevReadBytes,
@@ -624,9 +632,10 @@ function applyProcIo(job: ActiveJob, session: SessionData, text: string): void {
   const summary = storageFromIo(hadPrevious ? previous : null, current, session.storageSummary);
   if (summary) session.storageSummary = summary;
   const latest = session.metrics.at(-1);
+  const intervalMs = elapsedMs != null && elapsedMs >= 50 ? elapsedMs : session.samplingIntervalMs;
   if (latest && hadPrevious) {
-    latest.diskReadKb = ioRateKbPerSec(previous.readBytes, current.readBytes, session.samplingIntervalMs);
-    latest.diskWriteKb = ioRateKbPerSec(previous.writeBytes, current.writeBytes, session.samplingIntervalMs);
+    latest.diskReadKb = ioRateKbPerSec(previous.readBytes, current.readBytes, intervalMs);
+    latest.diskWriteKb = ioRateKbPerSec(previous.writeBytes, current.writeBytes, intervalMs);
   }
   job.prevReadBytes = current.readBytes;
   job.prevWriteBytes = current.writeBytes;

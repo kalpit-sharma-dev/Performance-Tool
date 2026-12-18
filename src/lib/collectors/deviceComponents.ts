@@ -64,7 +64,12 @@ function namedCell(token: string): { generation: NetworkType; name: string } | n
 
 export function classifyRadio(wifi: string, telephony: string): RadioReading {
   const warnings: string[] = [];
-  const wifiConnected = /state:\s*CONNECTED\/CONNECTED/i.test(wifi) || /curState\s*=\s*CONNECTED/i.test(wifi) || /Wi-Fi:\s*connected/i.test(wifi);
+  const wifiConnected =
+    /state:\s*CONNECTED\/CONNECTED/i.test(wifi) ||
+    /curState\s*=\s*CONNECTED/i.test(wifi) ||
+    /Wi-Fi:\s*connected/i.test(wifi) ||
+    /Supplicant state:\s*COMPLETED/i.test(wifi) ||
+    /WifiInfo\b.*\bRSSI:/i.test(wifi);
   const speedMatch = wifi.match(/Link speed:\s*([\d.]+)\s*Mbps/i) ?? wifi.match(/linkSpeed[=: ]+([\d.]+)/i);
   if (wifiConnected) {
     return {

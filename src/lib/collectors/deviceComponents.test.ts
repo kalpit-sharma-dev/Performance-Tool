@@ -22,6 +22,13 @@ test('cellular generations stay on the radio the device named', () => {
   assert.equal(unknown.networkType, null);
   assert.equal(unknown.radioTechnology, 'type 99');
   assert.equal(classifyRadio('curState = CONNECTED\nLink speed: 144Mbps', 'mDataNetworkType=13').networkType, 'Wi-Fi');
+  const wifiInfo = classifyRadio(
+    'mWifiInfo SSID: "Lab", Supplicant state: COMPLETED, RSSI: -48, Link speed: 144Mbps',
+    'mDataConnectionState=0'
+  );
+  assert.equal(wifiInfo.networkType, 'Wi-Fi');
+  assert.equal(wifiInfo.networkSpeedMbps, 144);
+  assert.equal(parseSignalDbm('mWifiInfo SSID: "Lab", RSSI: -48, Link speed: 144Mbps', 'mDataConnectionState=0', 'Wi-Fi'), -48);
   assert.equal(classifyRadio('', 'mDataConnectionState=0').networkType, 'Offline');
   assert.equal(parseSignalDbm('RSSI: -48', 'rssi=-90', 'Wi-Fi'), -48);
   assert.equal(parseSignalDbm('', 'mSignalStrength rsrp=-102 rssi=-81', '4G'), -102);

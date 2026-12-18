@@ -11,9 +11,15 @@ import {
   appCpuPercentFromTicks,
   deviceCpuPercentFromProc,
   parseAppCpuTicks,
+  parseBattery,
   parseCpuinfo,
   parseCpuThreads,
   parseGetprop,
+  parseGfxWindowMs,
+  parseMeminfo,
+  parseResumedScreen,
+  parseThreadCount,
+  parseUidNetBytes,
   perCorePercent,
   splitMarkedSections,
 } from './androidParse';
@@ -161,6 +167,68 @@ test('a quiet app reports 0% once two /proc reads exist', () => {
   if (!parsed.ok) return;
   assert.equal(parsed.point.appCpuPercent, 0);
   assert.equal(parsed.warnings.some((warning) => warning.includes('had no rows')), false);
+});
+
+test('live gfx, screen, battery, threads, and netstats use the phone text', () => {
+  const gfx = parseGfxinfo('Stats since: 2s500ms ago\nTotal frames rendered: 150\nJanky frames: 3 (2.00%)\n', 1000, 60);
+  assert.equal(gfx.fps, 60);
+  assert.equal(gfx.renderJanks, 3);
+  assert.equal(parseGfxWindowMs('Stats since: 2m 0s 0ms\n'), 120000);
+  assert.equal(parseGfxWindowMs('Stats since: 2500000000ns ago\n'), 2500);
+  assert.equal(parseThreadCount('THREADS:     142\n'), 142);
+
+  const screen = parseResumedScreen(
+    'topResumedActivity=ActivityRecord{abc u0 com.hdfcbank.mb.uat/com.hdfcbank.mb.uat.MainActivity t22}',
+    'com.hdfcbank.mb.uat'
+  );
+  assert.equal(screen.screen, 'MainActivity');
+  assert.deepEqual(screen.warnings, []);
+  assert.equal(
+    parseResumedScreen('mResumedActivity=ActivityRecord{abc u0 com.example.mobile/.DashboardActivity t2}', 'com.example.mobile').screen,
+    'DashboardActivity'
+  );
+
+  const battery = parseBattery('level: 80\ntemperature: 310\nstatus: 3\ncurrent now: -180000\nvoltage_now: 4320000\n');
+  assert.equal(battery.level, 80);
+  assert.equal(battery.tempC, 31);
+  assert.equal(battery.currentMa, -180);
+  assert.equal(battery.voltageMv, 4320);
+
+  const bytes = parseUidNetBytes(
+    `iface=wlan0 uid=10234 set=DEFAULT rxBytes=2048 txBytes=1024
+iface=wlan0 uid=10234 set=DEFAULT rxBytes=2048 txBytes=1024
+iface=rmnet0 uid=10234 rxBytes=1024 txBytes=512
+iface=wlan0 uid=102340 rxBytes=99999 txBytes=99999
+bucket rxBytes=50 txBytes=10`,
+    10234
+  );
+  assert.deepEqual(bytes, { rx: 3072, tx: 1536 });
+
+  const memory = parseMeminfo(
+    `App Summary
+           Java Heap:    180224
+         Native Heap:    143360
+               TOTAL:    380000                          500000
+      TOTAL SWAP PSS:         0`,
+    'MemTotal:        8024124 kB\nMemAvailable:    3011224 kB\n'
+  );
+  assert.equal(memory.appPssMb, 371.09);
+  assert.equal(memory.javaMb, 176);
+  assert.equal(memory.nativeMb, 140);
+  assert.equal(memory.deviceUsedMb, 4895.41);
+
+  const raw = buildReplaySample(0);
+  raw.prevNetRxBytes = 0;
+  raw.prevNetTxBytes = 0;
+  raw.netRxBytes = 1024 * 100;
+  raw.netTxBytes = 1024 * 40;
+  raw.appElapsedMs = 2000;
+  raw.intervalMs = 1000;
+  const parsed = parseAndroidSample(raw);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.point.networkDownloadKb, 50);
+  assert.equal(parsed.point.networkUploadKb, 20);
 });
 
 test('per-core percentages come from /proc/stat deltas', () => {
