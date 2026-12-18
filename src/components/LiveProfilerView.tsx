@@ -15,6 +15,7 @@ import {
 import { formatOffsetTime } from '../lib/analytics';
 import { coreBusyIdle, coreFreePercent, measuredCoreLoads } from '../lib/coreLoad';
 import { describeJankSample } from '../lib/collectors/androidEvents';
+import { uiFixForSample } from '../lib/uiFixBrief';
 import type { DeviceInfo, JankFrame, LogEntry, MetricPoint, MetricSeriesKey, SamplingMode, SessionData } from '../lib/types';
 import { DeviceConnectPanel } from './DeviceConnectPanel';
 
@@ -462,6 +463,14 @@ export function LiveProfilerView({
     });
   }, [enabledSeries, visiblePoints]);
 
+  const fixByOffset = useMemo(() => {
+    const map = new Map<number, NonNullable<ReturnType<typeof uiFixForSample>>>();
+    for (const point of session.metrics) {
+      const item = uiFixForSample(session, point.offsetMs);
+      if (item) map.set(point.offsetMs, item);
+    }
+    return map;
+  }, [session]);
   const jankSamples = useMemo(
     () => session.metrics.filter((point) => (point.renderJanks ?? 0) > 0 || (point.jankFrames?.length ?? 0) > 0),
     [session.metrics]
@@ -1167,6 +1176,12 @@ export function LiveProfilerView({
                             </div>
                           ))}
                         </dl>
+                      ) : null}
+                      {fixByOffset.get(point.offsetMs) ? (
+                        <div className="mt-2 rounded-md bg-white px-2 py-1.5 text-[11px] text-slate-700">
+                          <p><span className="font-semibold text-slate-900">Where: </span>{fixByOffset.get(point.offsetMs)?.where}</p>
+                          <p className="mt-1"><span className="font-semibold text-slate-900">How to fix: </span>{fixByOffset.get(point.offsetMs)?.how[0]}</p>
+                        </div>
                       ) : null}
                       {hints.length > 0 ? (
                         <ul className="mt-2 space-y-1 text-[11px] text-slate-800">

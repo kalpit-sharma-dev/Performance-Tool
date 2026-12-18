@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true}); require('fs').rmSync('server.js',{force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/analytics.test.ts src/lib/dashboards.test.ts src/lib/collectors/androidParse.test.ts src/lib/collectors/androidEvents.test.ts src/lib/collectors/httpCalls.test.ts src/lib/ingestRecords.test.ts src/lib/collectors/iosCollect.test.ts src/lib/collectors/deviceComponents.test.ts src/lib/collectors/uiExplore.test.ts src/lib/collectors/stackSample.test.ts"
+    "test": "tsx --test src/lib/analytics.test.ts src/lib/dashboards.test.ts src/lib/collectors/androidParse.test.ts src/lib/collectors/androidEvents.test.ts src/lib/collectors/httpCalls.test.ts src/lib/ingestRecords.test.ts src/lib/collectors/iosCollect.test.ts src/lib/collectors/deviceComponents.test.ts src/lib/collectors/uiExplore.test.ts src/lib/collectors/stackSample.test.ts src/lib/uiFixBrief.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

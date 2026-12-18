@@ -3,6 +3,7 @@ import { AlertOctagon, Download, Search, ShieldCheck } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
 import { buildCsvBundle, triggerDownload } from '../lib/exporters';
 import type { LogLevel, SessionData } from '../lib/types';
+import { UiFixBriefPanel } from './UiFixBriefPanel';
 
 interface UiLogsCrashesViewProps {
   session: SessionData;
@@ -69,6 +70,8 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
           </div>
         </div>
       )}
+
+      <UiFixBriefPanel session={session} title="Screen fixes for the UI team" />
 
       {/* Screen Rendering Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">

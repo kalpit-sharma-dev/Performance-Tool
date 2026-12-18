@@ -10,6 +10,7 @@ import {
 } from '../lib/analytics';
 import { triggerDownload } from '../lib/exporters';
 import { DASHBOARD_ORDER } from '../lib/dashboards';
+import { UiFixBriefPanel } from './UiFixBriefPanel';
 import type { PerformanceScoreWeights, SessionData } from '../lib/types';
 
 interface OverviewViewProps {
@@ -234,6 +235,8 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
           ))}
         </div>
       </section>
+
+      <UiFixBriefPanel session={session} />
 
       {/* Correlated Incident + Active Alerts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

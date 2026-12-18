@@ -15,7 +15,7 @@ import {
 } from './androidEvents';
 import { parseHttpExchanges, parseOsStateLines } from './httpCalls';
 import { resolveAdb, resolveHostTool } from './hostTools';
-import { nextUiTap, parseUiAutomator } from './uiExplore';
+import { nextUiTap, parseUiAutomator, parseVisibleViews } from './uiExplore';
 import type { LaunchCpuSnapshot } from '../types';
 import {
   parseAndroidOsFacts,
@@ -57,7 +57,7 @@ import {
 } from './iosCollect';
 import { componentReadingsForSample, framesBelowRefresh, parseDisplayRefreshHz, parseGraphicsCounters, parseIosRadioText, stampComponents } from './deviceComponents';
 import { deviceFromIosInfo, iosBatteryPercent, parseIosDeviceList, parseKeyValueDump } from './iosParse';
-import { buildReplaySample, REPLAY_FRAME_COUNT, REPLAY_PACKAGE } from './replayCapture';
+import { buildReplaySample, replayViewDump, REPLAY_FRAME_COUNT, REPLAY_PACKAGE } from './replayCapture';
 import { parseDebuggerd, parseStackshot, stacksToHotspots, threadSamplesFromStacks } from './stackSample';
 import type { MemoryComponentSlice, ThreadStackSample } from '../types';
 
@@ -96,6 +96,9 @@ interface ActiveJob {
   iosProcessName: string | null;
   iosRefreshHz: number | null;
   stackWarned?: boolean;
+  viewDumps?: number;
+  lastViewDumpAt?: number;
+  lastViewScreen?: string;
   timer: ReturnType<typeof setInterval> | null;
 }
 
@@ -857,7 +860,35 @@ async function appendAndroidSample(job: ActiveJob, session: SessionData): Promis
   if ((job.samplesTaken === 1 || job.samplesTaken % 5 === 0) && session.application.pid) {
     await captureAndroidStacks(job, session, serial, offsetMs);
   }
+  await captureJankViews(job, session, serial, point);
   await appendLogcat(job, session, serial, offsetMs);
+}
+
+async function captureJankViews(job: ActiveJob, session: SessionData, serial: string, point: MetricPoint): Promise<void> {
+  const janky = (point.renderJanks ?? 0) > 0 || (point.jankFrames?.length ?? 0) > 0;
+  const slowShow = (point.screenLoadMs ?? 0) >= 1500;
+  if (!janky && !slowShow) return;
+  if ((job.viewDumps ?? 0) >= 16) return;
+  const now = Date.now();
+  if (job.lastViewScreen === point.activeScreen && job.lastViewDumpAt != null && now - job.lastViewDumpAt < 4000) return;
+  await execCommand(adbBin(), ['-s', serial, 'shell', 'uiautomator', 'dump', '/sdcard/mpidp-ui.xml'], 8000);
+  const dump = await execCommand(adbBin(), ['-s', serial, 'shell', 'cat', '/sdcard/mpidp-ui.xml'], 5000);
+  if (dump.missing || dump.code !== 0 || !String(dump.stdout).includes('<node')) {
+    if (!job.warned.has('views')) {
+      job.warned.add('views');
+      pushLog(session, 'WARN', 'Collector', 'uiautomator dump did not return the views on screen.', point.offsetMs);
+    }
+    return;
+  }
+  const views = parseVisibleViews(String(dump.stdout), job.packageName).map((view) => ({
+    ...view,
+    text: sanitizeTelemetryText(view.text).sanitized,
+  }));
+  if (views.length === 0) return;
+  point.visibleViews = views;
+  job.viewDumps = (job.viewDumps ?? 0) + 1;
+  job.lastViewDumpAt = now;
+  job.lastViewScreen = point.activeScreen;
 }
 
 function iosMemoryComponents(app: NonNullable<ReturnType<typeof matchAppProcess>>): MemoryComponentSlice[] {
@@ -884,6 +915,8 @@ function iosMemoryComponents(app: NonNullable<ReturnType<typeof matchAppProcess>
 function rememberStacks(session: SessionData, stacks: ThreadStackSample[]): void {
   if (stacks.length === 0) return;
   session.threadStacks = stacks.slice(0, 40);
+  const latest = session.metrics.at(-1);
+  if (latest) latest.threadStacks = stacks.slice(0, 12);
   const measuredCpu = (session.threadSamples ?? []).some((thread) => thread.cpuPercent > 0 || thread.cpuTimeMs > 0);
   if (!measuredCpu) session.threadSamples = threadSamplesFromStacks(stacks);
   const mapped = stacksToHotspots(stacks);
@@ -1081,6 +1114,7 @@ async function appendReplaySample(job: ActiveJob, session: SessionData): Promise
     return;
   }
   const point = { ...parsed.point, timestamp: new Date().toISOString(), offsetMs };
+  if ((point.renderJanks ?? 0) > 0) point.visibleViews = parseVisibleViews(replayViewDump(point.activeScreen), REPLAY_PACKAGE);
   session.metrics.push(point);
   session.componentReadings = [...(session.componentReadings ?? []), ...stampComponents(parsed.components, offsetMs)].slice(-800);
   session.threadSamples = parsed.threadSamples;

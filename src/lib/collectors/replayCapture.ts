@@ -29,6 +29,22 @@ export const REPLAY_FRAME_COUNT = APP_CPU.length;
 export const REPLAY_PACKAGE = 'com.example.mobile';
 export const REPLAY_INTERVAL_MS = 1000;
 
+/** Recorded view tree used by the replay when a frame is janky. Resource ids match the replay screens. */
+export function replayViewDump(screen: string): string {
+  const list = screen === 'AccountActivity' ? 'account_list' : 'dashboard_list';
+  const body =
+    screen === 'TransferActivity' || screen === 'LoginActivity'
+      ? `<node text="" resource-id="${REPLAY_PACKAGE}:id/${screen === 'LoginActivity' ? 'login_form' : 'transfer_form'}" class="android.widget.LinearLayout" package="${REPLAY_PACKAGE}" clickable="false" bounds="[40,160][1040,900]" />`
+      : `<node text="" resource-id="${REPLAY_PACKAGE}:id/${list}" class="androidx.recyclerview.widget.RecyclerView" package="${REPLAY_PACKAGE}" scrollable="true" clickable="false" bounds="[0,120][1080,1800]" />
+    <node text="" resource-id="${REPLAY_PACKAGE}:id/hero_image" class="android.widget.ImageView" package="${REPLAY_PACKAGE}" clickable="false" bounds="[40,140][1040,420]" />`;
+  return `<?xml version='1.0'?>
+<hierarchy>
+  <node class="android.widget.FrameLayout" package="${REPLAY_PACKAGE}" bounds="[0,0][1080,1920]">
+    ${body}
+  </node>
+</hierarchy>`;
+}
+
 export interface ReplayExpectation {
   appCpuPercent: number;
   deviceCpuPercent: number;

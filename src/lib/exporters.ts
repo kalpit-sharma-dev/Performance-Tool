@@ -9,6 +9,7 @@ import {
   formatOffsetTime,
 } from './analytics';
 import { DASHBOARD_ORDER, buildDashboard, chartSvg, finiteSeriesValues, osFactRows } from './dashboards';
+import { buildUiFixBrief } from './uiFixBrief';
 import { exportPerfettoChromeTraceJson } from './perfetto';
 import type { SessionData } from './types';
 
@@ -128,6 +129,10 @@ export function buildCsvBundle(session: SessionData): Record<string, string> {
     'hardware_interactions.csv': hardwareCsv,
     'traces_journeys.csv': journeysCsv,
     'logs.csv': logsCsv,
+    'ui_fixes.csv': toCsv(
+      ['screen', 'offset_ms', 'severity', 'what', 'where', 'how', 'evidence', 'missing'],
+      buildUiFixBrief(session).map((item) => [item.screen, item.offsetMs, item.severity, item.what, item.where, item.how.join(' '), item.evidence.join(' '), item.missing.join(' ')])
+    ),
     'errors.csv': errorsCsv,
     'components.csv': toCsv(
       ['offset_ms', 'group', 'name', 'value', 'unit', 'period_us', 'active', 'detail'],
@@ -321,6 +326,11 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
       <thead><tr><th>Type</th><th>Title</th><th>Screen</th><th>CPU</th><th>Memory MB</th></tr></thead>
       <tbody>${crashRows || '<tr><td colspan="5">No crashes or ANRs were captured.</td></tr>'}</tbody>
     </table>
+  </div>
+
+  <div class="card">
+    <h2>UI fixes by screen</h2>
+    ${buildUiFixBrief(session).map((item) => `<p style="font-size:13px;margin:0 0 8px;"><strong>${escapeHtml(item.screen)}</strong> · ${escapeHtml(item.what)}<br/>Where: ${escapeHtml(item.where)}<br/>How: ${escapeHtml(item.how.join(' '))}</p>`).join('') || '<p class="meta">No UI fix items were stored.</p>'}
   </div>
 
   <div class="card">

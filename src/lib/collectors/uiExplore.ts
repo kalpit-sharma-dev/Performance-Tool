@@ -1,3 +1,7 @@
+import type { VisibleView } from '../types';
+
+export type { VisibleView };
+
 export interface UiTap {
   label: string;
   x: number;
@@ -56,6 +60,46 @@ export function parseUiAutomator(xml: string, packageName: string): UiTap[] {
 
 export function nextUiTap(taps: UiTap[], already: Set<string>): UiTap | null {
   return taps.find((tap) => !already.has(`${tap.label}:${tap.x}:${tap.y}`)) ?? null;
+}
+
+const VIEW_KEEP = /RecyclerView|ListView|ScrollView|NestedScrollView|ImageView|WebView|ViewPager|ComposeView|SurfaceView|TextureView/;
+
+/**
+ * Named and structural views from `uiautomator dump`.
+ * Text is clipped. A node from another package is left out.
+ */
+export function parseVisibleViews(xml: string, packageName: string): VisibleView[] {
+  const views: VisibleView[] = [];
+  let depth = 0;
+  for (const match of xml.matchAll(/<\/node>|<node\b[^>]*\/?>/g)) {
+    const tag = match[0];
+    if (tag.startsWith('</')) {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const selfClosing = tag.endsWith('/>');
+    const pkg = attr(tag, 'package');
+    if ((!pkg || pkg === packageName) && views.length < 40) {
+      const className = attr(tag, 'class');
+      const resourceId = attr(tag, 'resource-id').replace(/^.*:id\//, '');
+      const scrollable = attr(tag, 'scrollable') === 'true';
+      const clickable = attr(tag, 'clickable') === 'true';
+      const keep = Boolean(resourceId) || scrollable || clickable || VIEW_KEEP.test(className) || depth <= 1;
+      if (keep) {
+        views.push({
+          className: className.split('.').pop() || className || 'View',
+          resourceId,
+          text: (attr(tag, 'text') || attr(tag, 'content-desc')).trim().slice(0, 48),
+          bounds: attr(tag, 'bounds'),
+          depth,
+          clickable,
+          scrollable,
+        });
+      }
+    }
+    if (!selfClosing) depth += 1;
+  }
+  return views;
 }
 
 /** Controls the in-app tour must not press, because they stop, erase, or replace the capture. */

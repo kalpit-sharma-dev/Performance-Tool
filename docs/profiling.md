@@ -28,6 +28,8 @@ What each sample tries to read is listed in [metrics.md](metrics.md). Fields the
 
 **Perfetto** runs a short `perfetto` capture on the device and pulls a `.pftrace` into the same `attachments/` folder. The file is listed on **Perfetto Trace**. Open it in the Perfetto UI. MPIDP does not parse the binary trace into a flame graph and does not invent a timeline when the device is not connected.
 
+**Views on a slow frame.** When a sample is janky or the screen took at least 1500 ms to show, the collector runs `uiautomator dump` and stores the resource ids and classes on that sample. The UI fix list uses those ids to say where on the screen to look. A dump is skipped when the same screen was dumped in the last 4 seconds.
+
 **API latency** is read from logcat tags `OkHttp`, `okhttp.OkHttpClient`, `Volley`, `Cronet`, and `HttpURLConnection`, and from the same patterns if they appear in the warning buffer. A completed line must include a duration. The stored URL is origin plus path. Query strings are removed because they can carry tokens. Request and response bodies are never stored.
 
 Many apps do not log HTTP. Those sessions keep UID upload and download bytes and an empty API table. An app that can see its own client can post one call:

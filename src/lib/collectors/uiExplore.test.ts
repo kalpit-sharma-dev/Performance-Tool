@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isBlockedTap, isSafeTourControl, nextUiTap, parseUiAutomator } from './uiExplore';
+import { isBlockedTap, isSafeTourControl, nextUiTap, parseUiAutomator, parseVisibleViews } from './uiExplore';
 
 const dump = `<?xml version='1.0'?>
 <hierarchy>
@@ -22,6 +22,21 @@ test('uiautomator taps stay on the profiled app and skip payment controls', () =
   assert.equal(isBlockedTap('Confirm transfer'), true);
   assert.equal(isBlockedTap('Accounts'), false);
   assert.equal(nextUiTap(taps, new Set(['Accounts:60:50']))?.label, 'Open menu');
+});
+
+test('a jank view dump keeps resource ids and drops the other app', () => {
+  const views = parseVisibleViews(
+    `<?xml version='1.0'?>
+<hierarchy>
+  <node class="android.widget.FrameLayout" package="com.example.mobile" bounds="[0,0][1080,1920]">
+    <node text="Accounts" resource-id="com.example.mobile:id/account_list" class="androidx.recyclerview.widget.RecyclerView" package="com.example.mobile" scrollable="true" clickable="false" bounds="[0,80][1080,1600]" />
+    <node text="Other" resource-id="com.other:id/x" class="android.widget.TextView" package="com.other" bounds="[0,0][10,10]" />
+  </node>
+</hierarchy>`,
+    'com.example.mobile'
+  );
+  assert.equal(views.some((view) => view.resourceId === 'account_list' && view.scrollable && view.className === 'RecyclerView'), true);
+  assert.equal(views.some((view) => view.resourceId === 'x'), false);
 });
 
 test('the screen tour skips controls that stop or erase the capture', () => {

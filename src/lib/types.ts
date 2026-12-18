@@ -152,6 +152,10 @@ export interface MetricPoint {
   diskWriteKb?: number | null;
   /** Frames in this sample that missed the refresh deadline. Present when gfxinfo printed profile rows. */
   jankFrames?: JankFrame[];
+  /** Views on screen when this sample was janky or the screen was slow to show. */
+  visibleViews?: VisibleView[];
+  /** Thread stacks captured at this sample. Absent when the dump ran on a different sample. */
+  threadStacks?: ThreadStackSample[];
   /** Hottest threads from dumpsys cpuinfo for this sample. */
   hotThreads?: Array<{ name: string; cpuPercent: number }>;
   /** App Summary memory rows, in MB, for this sample. */
@@ -189,6 +193,17 @@ export interface JankFrame {
   gpuDoneMs?: number;
   /** What the measured stage times say a UI developer should look at. */
   cause: string;
+}
+
+/** One view from a uiautomator dump taken while a sample was janky or slow to show. */
+export interface VisibleView {
+  className: string;
+  resourceId: string;
+  text: string;
+  bounds: string;
+  depth: number;
+  clickable: boolean;
+  scrollable: boolean;
 }
 
 export interface DeviceComponentReading {

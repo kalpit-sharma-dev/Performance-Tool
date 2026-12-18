@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, Download, FileCode2, FileSpreadsheet, FileText, Lock, Printer } from 'lucide-react';
 import { computePercentiles, correlateIncidentTimeline, detectMemoryLeak, evaluateSdkBudgets } from '../lib/analytics';
+import { buildUiFixBrief } from '../lib/uiFixBrief';
 import {
   buildCsvBundle,
   buildStandaloneHtmlReport,
@@ -285,6 +286,19 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
           </div>
 
           <DashboardsView session={session} showAll />
+
+          <div className="space-y-2 text-xs">
+            <h3 className="font-semibold text-slate-900">UI fixes by screen</h3>
+            {buildUiFixBrief(session).length === 0 ? (
+              <p className="text-slate-500">No UI fix items were stored.</p>
+            ) : (
+              buildUiFixBrief(session).map((item) => (
+                <p key={item.id} className="text-slate-700">
+                  <strong>{item.screen}</strong> · {item.what} Where: {item.where} How: {item.how.join(' ')}
+                </p>
+              ))
+            )}
+          </div>
 
           {incident && (
             <div className="space-y-2 text-xs">
