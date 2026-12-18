@@ -73,6 +73,19 @@ export function parsePmPackageList(text: string): string[] {
   return names;
 }
 
+/** Last launcher component from `cmd package resolve-activity --brief`. */
+export function parseLauncherComponent(text: string, packageName: string): string | null {
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const token = lines[index].split(/\s+/)[0];
+    const pkg = token.split('/')[0];
+    if (pkg !== packageName || !token.includes('/')) continue;
+    if (!/^[A-Za-z][\w.]*\/\.?[\w.$]+$/.test(token)) continue;
+    return token;
+  }
+  return null;
+}
+
 export function parseAdbDevices(text: string): Array<{
   serial: string;
   state: 'device' | 'unauthorized' | 'offline' | 'unknown';

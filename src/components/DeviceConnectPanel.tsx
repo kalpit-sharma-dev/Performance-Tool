@@ -105,7 +105,7 @@ export function DeviceConnectPanel({ samplingMode, onSessionReady }: DeviceConne
       setMessage(
         selected.osName === 'iOS'
           ? 'iOS session started. Battery comes from libimobiledevice. CPU, memory, FPS, and network come from pymobiledevice3 when Developer Mode is on.'
-          : `Profiling ${packageName} on ${selected.model}.`
+          : `Profiling ${packageName} on ${selected.model}. The app is opened on the phone. Unlock the screen if it is locked.`
       );
       onSessionReady(body);
     } catch {

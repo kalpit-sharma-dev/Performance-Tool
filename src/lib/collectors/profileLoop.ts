@@ -18,6 +18,7 @@ import {
   parseAdbDevices,
   parseAndroidSample,
   parsePmPackageList,
+  parseLauncherComponent,
   parseCpuCoreCount,
   parseDfKilobytes,
   parseGetprop,
@@ -318,6 +319,34 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
       networkSpeed: 'available',
     },
   };
+}
+
+async function launchAndroidPackage(serial: string, packageName: string): Promise<string> {
+  await execCommand(adbBin(), ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], 4000);
+  const resolved = await execCommand(
+    adbBin(),
+    ['-s', serial, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', packageName],
+    8000
+  );
+  const component = parseLauncherComponent(String(resolved.stdout), packageName);
+  if (component) {
+    const started = await execCommand(adbBin(), ['-s', serial, 'shell', 'am', 'start', '-W', '-n', component], 15000);
+    const startedText = `${started.stdout}\n${started.stderr}`;
+    if (!started.missing && (started.code === 0 || /Status:\s*ok|Starting: Intent/i.test(startedText))) {
+      return component;
+    }
+  }
+  const monkey = await execCommand(
+    adbBin(),
+    ['-s', serial, 'shell', 'monkey', '-p', packageName, '-c', 'android.intent.category.LAUNCHER', '1'],
+    15000
+  );
+  const monkeyText = `${monkey.stdout}\n${monkey.stderr}`;
+  if (!monkey.missing && monkey.code === 0 && /Events injected:\s*[1-9]/.test(monkeyText) && !/No activities found|monkey aborted/i.test(monkeyText)) {
+    return packageName;
+  }
+  const detail = [resolved.stderr, monkey.stderr, String(monkey.stdout)].map((item) => item.trim()).find((item) => item.length > 0);
+  throw new Error(detail || `${packageName} has no launcher activity`);
 }
 
 export async function listAndroidPackages(serial: string): Promise<Array<{ packageName: string; versionName: string }>> {
@@ -1127,11 +1156,20 @@ export async function startAndroidProfile(input: ProfileStartRequest): Promise<S
     overheadNote:
       'Host round-trip time is recorded per sample. On-device collector CPU is not separated from the app under test, so overhead CPU stays 0 until a differential measurement is taken.',
   });
+  let opened = '';
+  try {
+    opened = await launchAndroidPackage(serial, packageName);
+  } catch (error) {
+    opened = '';
+    pushLog(session, 'WARN', 'Collector', error instanceof Error ? error.message : 'Could not open the app', 0);
+  }
   pushLog(
     session,
     'INFO',
     'Collector',
-    `ADB profiling started for ${packageName} on ${serial}. CPU is the dumpsys cpuinfo percentage of one core and can exceed 100 on multi-core devices.`,
+    opened
+      ? `Opened ${opened} on the device and started profiling ${packageName} on ${serial}.`
+      : `Profiling ${packageName} on ${serial} without opening the app. Unlock the phone if the screen is locked.`,
     0
   );
 
@@ -1191,11 +1229,21 @@ export async function startIosProfile(input: ProfileStartRequest): Promise<Sessi
     overheadNote:
       'iPhone battery comes from libimobiledevice. Process CPU, memory, display FPS, network bytes, and disk bytes come from pymobiledevice3 when Developer Mode is on. Jank counts, layout time, and Java heap are not provided by those tools.',
   });
+  let openedIos = false;
+  if (session.application.packageName && session.application.packageName !== 'unknown.ios.app') {
+    const launched = await runPymobiledevice(['developer', 'dvt', 'launch', session.application.packageName, '--udid', serial], 20000);
+    openedIos = !launched.missing && launched.code === 0;
+    if (!openedIos) {
+      pushLog(session, 'WARN', 'iOS', toolFailure(launched, 'Could not open the app on the iPhone'), 0);
+    }
+  }
   pushLog(
     session,
     'INFO',
     'iOS',
-    `Profiling ${session.application.packageName} on ${serial}. CPU and memory are read from sysmon, FPS from Core Animation, and battery from ideviceinfo.`,
+    openedIos
+      ? `Opened ${session.application.packageName} on the iPhone and started profiling.`
+      : `Profiling ${session.application.packageName} on ${serial}. CPU and memory are read from sysmon, FPS from Core Animation, and battery from ideviceinfo.`,
     0
   );
   const job: ActiveJob = {

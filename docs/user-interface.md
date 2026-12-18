@@ -33,7 +33,7 @@ The SDK table lists only SDK timings stored on the session. USB profiling does n
 
 ## Live Monitor
 
-This is where a capture starts. Nothing is drawn on the phone. The charts stay in this page. Open the app on the phone and use it while the session is running. A sample is kept when CPU, memory, or battery was read. FPS stays empty until gfxinfo reports frames.
+This is where a capture starts. The charts stay in this page. **Start device profile** wakes the phone and opens the selected app. Unlock the screen if a passcode is set. A sample is kept when CPU, memory, or battery was read. FPS stays empty until gfxinfo reports frames.
 
 **Connect a device**
 
@@ -41,7 +41,7 @@ This is where a capture starts. Nothing is drawn on the phone. The charts stay i
 - Pick a connected device
 - On Android, **Load apps** fills a dropdown from one `pm list packages` call. Pick an app there, or type a package name. A missing version line does not empty the list
 - Check **This device is authorized for profiling**
-- **Start device profile** begins sampling
+- **Start device profile** opens that app on the phone, then begins sampling
 - **Replay sample capture** runs the recorded Android dumps through the same parser. It is labeled as a capture replay, not as a live phone
 
 **While a session is running**

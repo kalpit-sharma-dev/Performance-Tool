@@ -6,6 +6,7 @@ import {
   parseAdbDevices,
   parseAndroidSample,
   parsePmPackageList,
+  parseLauncherComponent,
   parseGfxinfo,
   parseCpuinfo,
   parseCpuThreads,
@@ -33,6 +34,15 @@ echo done`);
   assert.equal(joined.includes('then;'), false);
   assert.match(joined, /then rx=/);
   assert.match(joined, /fi; echo done/);
+});
+
+test('launcher resolution keeps the activity for the selected package', () => {
+  const text = `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true
+com.other.app/.MainActivity
+com.hdfcbank.mb.uat/com.hdfcbank.mb.uat.MainActivity
+`;
+  assert.equal(parseLauncherComponent(text, 'com.hdfcbank.mb.uat'), 'com.hdfcbank.mb.uat/com.hdfcbank.mb.uat.MainActivity');
+  assert.equal(parseLauncherComponent('No activity found\n', 'com.hdfcbank.mb.uat'), null);
 });
 
 test('pm package list keeps package names and ignores version text', () => {
