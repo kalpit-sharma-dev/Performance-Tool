@@ -246,6 +246,29 @@ test('compareSessions identifies regressions and improvements between releases',
   const diff = compareSessions(baseSession, currSession);
   const cpuRow = diff.metrics.find((m) => m.label === 'Avg App CPU');
   assert.equal(cpuRow?.verdict, 'regressed');
+  assert.equal(diff.metrics.some((row) => row.label === 'API P95 Latency'), true);
+});
+
+test('compareSessions leaves out API latency when either session logged no calls', () => {
+  const baseSession = {
+    sessionId: 'S1',
+    application: { appName: 'BankApp', version: '5.1.0', coldStartMs: null },
+    device: { model: 'Pixel 9 Pro' },
+    metrics: [makePoint({ appCpuPercent: 24, appMemoryMb: 350, fps: 58, renderJanks: 2 })],
+    apis: [],
+    crashes: [],
+  } as unknown as SessionData;
+  const currSession = {
+    sessionId: 'S2',
+    application: { appName: 'BankApp', version: '5.2.0', coldStartMs: 900 },
+    device: { model: 'Pixel 9 Pro' },
+    metrics: [makePoint({ appCpuPercent: 20, appMemoryMb: 340, fps: 59, renderJanks: 1 })],
+    apis: [{ durationMs: 180 }],
+    crashes: [],
+  } as unknown as SessionData;
+  const diff = compareSessions(baseSession, currSession);
+  assert.equal(diff.metrics.some((row) => row.label === 'API P95 Latency'), false);
+  assert.equal(diff.metrics.some((row) => row.label === 'Cold App Launch'), false);
 });
 
 test('summarizeStorageQueries counts slow/errored queries and computes latency stats', () => {

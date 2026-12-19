@@ -105,7 +105,9 @@ export default function App() {
             setDevices(data.devices || []);
             setDeviceNotes(Array.isArray((data as { deviceNotes?: string[] }).deviceNotes) ? (data as { deviceNotes?: string[] }).deviceNotes ?? [] : []);
             setSettings(data.settings || DEFAULT_SETTINGS);
-            setActiveSessionId(captured[0]?.sessionId ?? '');
+            const live = captured.find((session) => session.status === 'running' && (session.collectionSource === 'adb' || session.collectionSource === 'ios'));
+            setActiveSessionId(live?.sessionId ?? captured[0]?.sessionId ?? '');
+            setIsStreaming(Boolean(live));
             localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(captured));
             setLoading(false);
             return;
@@ -122,7 +124,9 @@ export default function App() {
             if (Array.isArray(parsed)) {
               const captured = parsed.filter((session) => session.collectionSource === 'adb' || session.collectionSource === 'ios' || session.collectionSource === 'sdk-ingest');
               setSessions(captured);
-              setActiveSessionId(captured[0]?.sessionId ?? '');
+              const live = captured.find((session) => session.status === 'running' && (session.collectionSource === 'adb' || session.collectionSource === 'ios'));
+              setActiveSessionId(live?.sessionId ?? captured[0]?.sessionId ?? '');
+              setIsStreaming(Boolean(live));
             }
           }
         } catch {

@@ -481,7 +481,9 @@ export function compareSessions(baseline: SessionData, current: SessionData): Se
         : []),
       ...(baseFps != null && currFps != null ? [buildRow('Average Frame Rate', 'FPS', baseFps, currFps, true)] : []),
       ...(baseJank != null && currJank != null ? [buildRow('Total Render Janks', 'frames', baseJank, currJank, false)] : []),
-      buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false),
+      ...(baseline.apis.length > 0 && current.apis.length > 0
+        ? [buildRow('API P95 Latency', 'ms', baseApiP95, currApiP95, false)]
+        : []),
       ...(baseEnergy != null && currEnergy != null ? [buildRow('Avg Device Power', 'mW', baseEnergy, currEnergy, false)] : []),
       buildRow('Recorded Crashes / ANRs', 'count', baseline.crashes.length, current.crashes.length, false),
     ],

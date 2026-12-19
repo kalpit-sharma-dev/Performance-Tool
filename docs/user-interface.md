@@ -51,7 +51,7 @@ This is where a capture starts. The charts stay in this page. **Start device pro
 
 **While a session is running**
 
-- **Start Live Capture** / **Resume Live** and pause. Resume checks that the same phone is still connected. If it is not, the session stays paused and the reason is shown. A collector error during a running capture stays visible above the chart.
+- **Start Live Capture** / **Resume Live** and pause. Resume checks that the same phone is still connected. If it is not, the session stays paused and the reason is shown. A collector error during a running capture stays visible above the chart. Refreshing the browser while the server is still collecting keeps the live chart updating. Restarting the server pauses a capture that was running, and **Resume Live** continues it when the phone is still connected.
 - **Stop and Save**
 - Sampling: **Low (2s)**, **Standard (1s)**, **Deep (250ms)**. Deep mode cannot sample faster than `dumpsys` answers
 - **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings. The PNG is shown on **UI, Logs & Crashes**. Other sessions get a refusal and no bookmark is stored
@@ -95,7 +95,7 @@ The screen fix list, frame timing, screen load (N/A until a `Displayed` line), l
 
 ## Sessions & Compare
 
-Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start. **Rename** changes the session name and leaves the samples in place. The same rename is on the Overview title. Check any number of rows, or the header box, and **Delete selected** removes those sessions together. The row trash icon still deletes one.
+Lists saved sessions, selects the active one, and compares two sessions on CPU, memory, FPS, and start times that both sides actually have. A cold-start row is omitted when either session has no cold start. An API latency row is omitted when either session logged no calls. **Rename** changes the session name and leaves the samples in place. The same rename is on the Overview title. Check any number of rows, or the header box, and **Delete selected** removes those sessions together. The row trash icon still deletes one.
 
 ## Reports & Export
 

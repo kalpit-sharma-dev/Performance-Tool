@@ -291,6 +291,12 @@ async function startServer(): Promise<void> {
     writeSession: writeSessionToDisk,
     readSettings: readSettingsFromDisk,
   });
+  for (const session of readAllSessionsFromDisk()) {
+    if (session.status !== 'running') continue;
+    if (session.collectionSource !== 'adb' && session.collectionSource !== 'ios') continue;
+    session.status = 'paused';
+    writeSessionToDisk(session);
+  }
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
