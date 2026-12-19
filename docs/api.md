@@ -14,7 +14,7 @@ Returns `sessions`, `devices`, `deviceNotes`, `tools` (`adb` and `ios` booleans)
 
 `GET /api/sessions/:id`
 
-Returns one `session.json`. `404` when the folder is missing.
+Returns one `session.json`. `404` when the folder is missing, or when the session was not read from a phone and was not posted by the app.
 
 `POST /api/sessions/:id/rename`
 
@@ -69,7 +69,7 @@ iOS uses `"platform": "ios"` and the bundle id as `packageName`. `authorizedCons
 
 `POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`. Resume checks that the same phone is still connected. If it is not, the response is `400` and the session stays paused.
 
-`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone and capture-replay sessions are refused.
+`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone sessions are refused.
 
 `POST /api/profile/trace` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session, writes a `.pftrace` under `attachments/`, and records it on the session. The response includes `attachment`.
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertOctagon, Download, Search, ShieldCheck } from 'lucide-react';
 import { formatOffsetTime } from '../lib/analytics';
+import { crashEmptyMessage, crashSymbolicationLabel } from '../lib/crashLabels';
 import { buildCsvBundle, triggerDownload } from '../lib/exporters';
 import type { LogLevel, SessionData } from '../lib/types';
 import { UiFixBriefPanel } from './UiFixBriefPanel';
@@ -257,7 +258,7 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
 
           {session.crashes.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              100% crash-free session. No exceptions or ANRs detected.
+              {crashEmptyMessage(session)}
             </div>
           ) : (
             <div className="space-y-4">
@@ -279,7 +280,7 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
                   <div className="text-[11px] font-mono text-slate-600">
                     Symbolication:{' '}
                     <span className={crash.symbolicated ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
-                      {crash.symbolicated ? `Symbolicated (${crash.symbolFile ?? 'mapping.txt'})` : 'Pending dSYM / ProGuard mapping'}
+                      {crashSymbolicationLabel(crash)}
                     </span>
                     {' · '}Device: {crash.deviceModel}
                   </div>

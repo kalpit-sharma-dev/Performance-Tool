@@ -91,7 +91,7 @@ Captured `.pftrace` files are listed with a download link. Open a file in the Pe
 
 ## UI, Logs & Crashes
 
-The screen fix list, frame timing, screen load (N/A until a `Displayed` line), log lines for the package, ANR or fatal-exception records, and device screenshots captured during the session. Crash CPU and memory are filled only when a sample existed at that moment.
+The screen fix list, frame timing, screen load (N/A until a `Displayed` line), log lines for the package, ANR or fatal-exception records, and device screenshots captured during the session. Crash CPU and memory are filled only when a sample existed at that moment. An empty crash list says that no exceptions or ANRs were recorded. If logcat or idevicesyslog could not be read, it says the crash logs were not collected. A stored stack is labeled as a raw stack unless a mapping file was applied. The profiler does not apply a dSYM or ProGuard mapping. A crash with no stored screen or thread shows N/A in the fix list.
 
 ## Sessions & Compare
 

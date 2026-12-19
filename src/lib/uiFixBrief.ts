@@ -219,14 +219,14 @@ export function buildUiFixBrief(session: SessionData): UiFixItem[] {
     const stackLines = crash.stackTrace.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 6);
     pushItem(items, {
       id: `crash-${crash.id}`,
-      screen: crash.lastScreen || 'Unknown',
+      screen: crash.lastScreen && crash.lastScreen !== 'Unknown' ? crash.lastScreen : 'N/A',
       offsetMs: crash.offsetMs,
       timeLabel: formatOffsetTime(crash.offsetMs),
       severity: 'critical',
       what: `${crash.type}: ${crash.title}`,
-      where: `Screen ${crash.lastScreen || 'Unknown'}. Thread ${crash.threadName || 'unknown'}.`,
+      where: `Screen ${crash.lastScreen && crash.lastScreen !== 'Unknown' ? crash.lastScreen : 'N/A'}. Thread ${crash.threadName && crash.threadName !== 'unknown' ? crash.threadName : 'N/A'}.`,
       evidence: stackLines.length ? stackLines : ['The crash record did not include a stack.'],
-      how: ['Fix the crashing frame on this screen before tuning jank. The stack above is the one the device printed.'],
+      how: [crash.lastScreen && crash.lastScreen !== 'Unknown' ? 'Fix the crashing frame on this screen before tuning jank. The stack above is the one the device printed.' : 'Fix the crashing frame before tuning jank. The stack above is the one the device printed.'],
       missing: stackLines.length ? [] : ['No stack was stored with this crash.'],
     });
   }

@@ -181,4 +181,30 @@ test('a crash fix uses the stored stack and does not invent a frame', () => {
   );
   assert.match(brief[0].evidence.join(' '), /AccountActivity\.onCreate/);
   assert.equal(brief[0].screen, 'AccountActivity');
+
+  const unread = buildUiFixBrief(
+    session({
+      crashes: [
+        {
+          id: 'C2',
+          timestamp: '',
+          offsetMs: 800,
+          type: 'Exception',
+          networkState: null,
+          title: 'IllegalStateException',
+          stackTrace: 'java.lang.IllegalStateException',
+          threadName: 'unknown',
+          lastScreen: '',
+          appVersion: '1',
+          deviceModel: 'Pixel',
+          cpuAtCrash: null,
+          ramAtCrashMb: null,
+          occurrences: 1,
+          breadcrumbs: [],
+        },
+      ],
+    })
+  );
+  assert.equal(unread[0].screen, 'N/A');
+  assert.equal(unread[0].where, 'Screen N/A. Thread N/A.');
 });

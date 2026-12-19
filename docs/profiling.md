@@ -10,7 +10,7 @@
 
    On Windows the command is `adb.exe`. The state must be `device`. `unauthorized` means the phone has not accepted the USB debugging prompt.
 
-2. On the phone, enable Developer options and USB debugging. Accept the RSA prompt.
+2. On the phone, enable Developer options and USB debugging. Accept the RSA prompt. A phone already listed by `adb devices`, including one connected over wireless debugging, can be profiled. MPIDP does not pair the phone or run `adb connect`.
 
 3. Start MPIDP (`npm run dev`) and open **Live Monitor**.
 

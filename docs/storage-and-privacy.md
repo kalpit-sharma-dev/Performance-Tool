@@ -22,7 +22,7 @@ data/MobilePerformanceTool/
 
 `session.json` is the document the dashboard edits. The other JSON files are section copies written on each save. `index.sqlite` is a local index of session id, package, status, sample count, and the logged API calls (method, sanitized endpoint, duration, status, offset). If the index write fails, the JSON save still succeeds.
 
-The dashboard does not load sessions whose `collectionSource` is `recorded-example`.
+The dashboard does not load sessions whose `collectionSource` is `recorded-example` or `capture-replay`.
 
 ## Reports
 

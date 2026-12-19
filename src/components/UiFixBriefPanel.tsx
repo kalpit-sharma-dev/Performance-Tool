@@ -15,7 +15,7 @@ export function UiFixBriefPanel({ session, title = 'What the UI team should fix'
         <div className="mt-4 space-y-4">
           {groups.map((group) => (
             <div key={group.screen}>
-              <h3 className="text-xs font-semibold text-slate-900">{group.screen}</h3>
+              <h3 className="text-xs font-semibold text-slate-900">{group.screen === 'N/A' ? 'Screen N/A' : group.screen}</h3>
               <div className="mt-2 space-y-2">
                 {group.items.map((item) => (
                   <article key={item.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">

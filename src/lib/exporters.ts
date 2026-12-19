@@ -357,7 +357,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
     <h2>Crashes and ANRs</h2>
     <table>
       <thead><tr><th>Type</th><th>Title</th><th>Screen</th><th>CPU</th><th>Memory MB</th></tr></thead>
-      <tbody>${crashRows || '<tr><td colspan="5">No crashes or ANRs were captured.</td></tr>'}</tbody>
+      <tbody>${crashRows || '<tr><td colspan="5">No crashes or ANRs were recorded.</td></tr>'}</tbody>
     </table>
   </div>
 
