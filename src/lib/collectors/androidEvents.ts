@@ -326,10 +326,10 @@ export function crashFromEvent(
     title: event.title,
     stackTrace: event.stack,
     threadName: event.threadName,
-    lastScreen: event.screen ?? latest?.activeScreen ?? 'Unknown',
+    lastScreen: event.screen ?? latest?.activeScreen ?? '',
     cpuAtCrash: latest?.appCpuPercent ?? null,
     ramAtCrashMb: latest?.appMemoryMb ?? null,
-    networkState: latest?.networkType ?? 'Offline',
+    networkState: latest?.networkType ?? null,
     appVersion: session.application.version,
     deviceModel: session.device.model,
     occurrences: 1,
@@ -364,7 +364,7 @@ export function storageFromIo(
     fileWriteMb: Number((((existing?.fileWriteMb ?? 0) * 1024 * 1024 + writeBytes) / 1024 / 1024).toFixed(3)),
     readOpsCount: (existing?.readOpsCount ?? 0) + readOps,
     writeOpsCount: (existing?.writeOpsCount ?? 0) + writeOps,
-    lowStorageWarning: existing?.lowStorageWarning ?? false,
+    lowStorageWarning: existing?.lowStorageWarning ?? null,
     excessiveDiskWritesWarning: writeBytes > 20 * 1024 * 1024,
   };
 }

@@ -368,6 +368,8 @@ test('getprop and ios dumps keep only values the tool actually read', () => {
   assert.equal(device.osName, 'iOS');
   assert.equal(device.capabilities.frameJank, 'unavailable');
   assert.equal(device.capabilities.appCpu, 'unavailable');
+  assert.equal(device.cpuArchitecture, 'arm64e');
+  assert.equal(deviceFromIosInfo({ UniqueDeviceID: '00008030-001A' }, {}).cpuArchitecture, '');
   assert.equal(iosBatteryPercent(battery), 86);
   assert.deepEqual(parseIosDeviceList('00008030-001A\n\nnot-a-udid\n'), ['00008030-001A']);
 });

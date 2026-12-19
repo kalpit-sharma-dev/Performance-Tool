@@ -82,7 +82,7 @@ export function SettingsDevicesView({
               </div>
 
               <div className="font-mono tabular-nums text-slate-600">
-                {dev.cpuArchitecture} ({dev.cpuCores} cores) · RAM {dev.availableRamMb}/{dev.totalRamMb} MB · Storage {dev.usedStorageGb}/{dev.totalStorageGb} GB
+                {dev.cpuArchitecture || 'N/A'} ({dev.cpuCores ? `${dev.cpuCores} cores` : 'cores N/A'}) · RAM {dev.totalRamMb ? `${dev.availableRamMb || 'N/A'}/${dev.totalRamMb} MB` : 'N/A'} · Storage {dev.totalStorageGb ? `${dev.usedStorageGb}/${dev.totalStorageGb} GB` : 'N/A'}
               </div>
               <div className="font-mono tabular-nums text-slate-500 text-[11px]">
                 Battery Health {dev.batteryHealthPct ?? '—'}% ({dev.batteryCapacityMah ?? '—'} mAh) · Uptime {dev.uptimeSeconds ? `${Math.floor(dev.uptimeSeconds / 3600)}h` : 'N/A'}

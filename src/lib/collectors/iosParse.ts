@@ -45,7 +45,7 @@ export function deviceFromIosInfo(info: Record<string, string>, battery: Record<
     securityPatch: '',
     hardwareModel: info.ProductType || info.HardwareModel || undefined,
     kernelVersion: info.KernelVersion || info.KernelRelease || undefined,
-    cpuArchitecture: info.CPUArchitecture || 'arm64e',
+    cpuArchitecture: info.CPUArchitecture || '',
     cpuCores: Number(info.ChipCPUCores) || 0,
     maxFreqGhz: 0,
     totalRamMb: 0,

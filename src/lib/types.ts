@@ -293,7 +293,7 @@ export interface CrashRecord {
   lastScreen: string;
   cpuAtCrash: number | null;
   ramAtCrashMb: number | null;
-  networkState: NetworkType;
+  networkState: NetworkType | null;
   appVersion: string;
   deviceModel: string;
   occurrences: number;
@@ -439,7 +439,7 @@ export interface StorageSummary {
   fileWriteMb: number;
   readOpsCount: number;
   writeOpsCount: number;
-  lowStorageWarning: boolean;
+  lowStorageWarning: boolean | null;
   excessiveDiskWritesWarning: boolean;
 }
 

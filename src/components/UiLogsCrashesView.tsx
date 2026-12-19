@@ -273,7 +273,7 @@ export function UiLogsCrashesView({ session }: UiLogsCrashesViewProps) {
                   </div>
 
                   <div className="font-mono tabular-nums text-[11px] text-slate-600">
-                    Screen: {crash.lastScreen} · Thread: {crash.threadName} · CPU: {crash.cpuAtCrash == null ? 'N/A' : `${crash.cpuAtCrash}%`} · RAM: {crash.ramAtCrashMb == null ? 'N/A' : `${crash.ramAtCrashMb} MB`} · Net: {crash.networkState}
+                    Screen: {crash.lastScreen && crash.lastScreen !== 'Unknown' ? crash.lastScreen : 'N/A'} · Thread: {crash.threadName && crash.threadName !== 'unknown' ? crash.threadName : 'N/A'} · CPU: {crash.cpuAtCrash == null ? 'N/A' : `${crash.cpuAtCrash}%`} · RAM: {crash.ramAtCrashMb == null ? 'N/A' : `${crash.ramAtCrashMb} MB`} · Net: {crash.networkState ?? 'N/A'}
                   </div>
 
                   <div className="text-[11px] font-mono text-slate-600">

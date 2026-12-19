@@ -449,7 +449,7 @@ async function readAndroidDevice(serial: string, fallbackModel: string | null, u
     apiLevel: os.apiLevel || undefined,
     kernelVersion: os.kernelVersion || undefined,
     hardwareModel: os.hardwareModel || undefined,
-    cpuArchitecture: props['ro.product.cpu.abi'] || 'arm64-v8a',
+    cpuArchitecture: props['ro.product.cpu.abi'] || '',
     cpuCores: cores,
     maxFreqGhz: freq ?? 0,
     totalRamMb: mem.totalKb ? Math.round(mem.totalKb / 1024) : 0,

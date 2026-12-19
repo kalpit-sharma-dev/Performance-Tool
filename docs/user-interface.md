@@ -79,7 +79,7 @@ System events (screen on or off, default-network changes, memory pressure) are l
 
 ## Database & Hardware
 
-Read and write byte deltas from `/proc/<pid>/io` on Android. Database size, cache hit ratio, and SQL statement rows stay empty unless the app posted them to `/api/ingest`. The page says so. A posted row must include the engine, operation, target, and duration.
+Read and write byte deltas from `/proc/<pid>/io` on Android. Database size, cache hit ratio, storage growth, and a low-storage event stay empty unless that value was stored. SQL statement rows stay empty unless the app posted them to `/api/ingest`. The page says so. A posted row must include the engine, operation, target, and duration.
 
 ## Traces & Journeys
 

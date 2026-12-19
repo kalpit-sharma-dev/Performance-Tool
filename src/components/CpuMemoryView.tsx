@@ -150,7 +150,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
         >
           <Camera className="h-3.5 w-3.5" />
-          Capture Heap Snapshot
+          Save memory snapshot
         </button>
       </div>
 
@@ -193,7 +193,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
               <h2 className="text-sm font-semibold text-slate-900">CPU Cores &amp; Thermal Headroom</h2>
             </div>
             <span className="text-xs font-mono text-slate-500">
-              {session.device.cpuArchitecture} · {session.device.cpuCores} cores @ {session.device.maxFreqGhz} GHz
+              {session.device.cpuArchitecture || 'N/A'} · {session.device.cpuCores ? `${session.device.cpuCores} cores` : 'cores N/A'} @ {session.device.maxFreqGhz ? `${session.device.maxFreqGhz} GHz` : 'N/A'}
             </span>
           </div>
 
@@ -486,7 +486,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
         <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Heap Snapshots &amp; Before/After Comparison</h2>
+              <h2 className="text-sm font-semibold text-slate-900">Memory snapshots &amp; before/after comparison</h2>
               <p className="text-xs text-slate-500">Memory and view count copied from samples already stored on this session. A view count is not a heap-dump retained set.</p>
             </div>
           </div>

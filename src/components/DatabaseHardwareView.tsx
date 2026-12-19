@@ -53,7 +53,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             {summary?.appStorageUsedMb == null
               ? 'App storage size was not reported. File bytes below come from /proc/<pid>/io when an Android profile is running.'
-              : `App total ${summary.appStorageUsedMb} MB (+${summary.appStorageGrowthMb ?? 0} MB growth)`}
+              : `App total ${summary.appStorageUsedMb} MB (${summary.appStorageGrowthMb == null ? 'growth N/A' : `+${summary.appStorageGrowthMb} MB growth`})`}
           </p>
         </div>
 
@@ -98,7 +98,7 @@ export function DatabaseHardwareView({ session }: DatabaseHardwareViewProps) {
             {summary?.cacheHitRatioPct == null ? 'N/A' : `${summary.cacheHitRatioPct.toFixed(1)}%`}
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            {summary ? `Low storage event: ${summary.lowStorageWarning ? 'Triggered' : 'None'}` : 'Cache stats were not collected'}
+            {summary?.lowStorageWarning == null ? 'Low storage event: N/A' : `Low storage event: ${summary.lowStorageWarning ? 'Triggered' : 'None'}`}
           </p>
         </div>
       </div>

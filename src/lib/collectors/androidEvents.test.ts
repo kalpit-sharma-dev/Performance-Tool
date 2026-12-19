@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseArtGc, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseFrameTimeHistogram, parseProcIo, screensFromMetrics } from './androidEvents';
+import { crashFromEvent, describeJankSample, ioRateKbPerSec, parseAndroidDuration, parseArtGc, parseBatteryMah, parseDeviceEvents, parseFrameLogs, parseFrameTimeHistogram, parseProcIo, screensFromMetrics, storageFromIo } from './androidEvents';
 import { resolveAdb } from './hostTools';
 import type { MetricPoint } from '../types';
 
@@ -88,6 +88,23 @@ test('jank sample notes name the gfxinfo counters and a GC pause', () => {
   assert.match(notes[0], /Missed Vsync/);
   assert.match(notes[1], /Slow bitmap uploads/);
   assert.match(notes[2], /GC paused the process for 4.5 ms/);
+});
+
+test('a crash leaves network and screen empty when the sample did not report them', () => {
+  const crash = crashFromEvent(
+    { kind: 'crash', title: 'IllegalStateException', stack: 'boom', threadName: 'unknown', startupMs: null, screen: null, dedupeKey: 'crash' },
+    1200,
+    { sessionId: 'SESSION_TEST', application: { version: '1.0' }, device: { model: 'Pixel' }, metrics: [] }
+  );
+  assert.equal(crash.networkState, null);
+  assert.equal(crash.lastScreen, '');
+  assert.equal(crash.cpuAtCrash, null);
+});
+
+test('file IO leaves the low-storage flag empty until that event is stored', () => {
+  const summary = storageFromIo(null, { readBytes: 4096, writeBytes: 2048, readOps: 3, writeOps: 1 }, undefined);
+  assert.equal(summary?.lowStorageWarning, null);
+  assert.equal(summary?.fileReadMb, 0);
 });
 
 test('adb resolves to the command name when no SDK directory is present', () => {
