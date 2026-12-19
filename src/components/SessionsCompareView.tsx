@@ -8,6 +8,7 @@ interface SessionsCompareViewProps {
   activeSessionId: string;
   onSelectSession: (id: string) => void;
   onDeleteSessions: (ids: string[]) => void;
+  onRenameSession: (id: string, name: string) => Promise<void>;
 }
 
 export function SessionsCompareView({
@@ -15,10 +16,33 @@ export function SessionsCompareView({
   activeSessionId,
   onSelectSession,
   onDeleteSessions,
+  onRenameSession,
 }: SessionsCompareViewProps) {
   const [baselineId, setBaselineId] = useState<string>(() => sessions[1]?.sessionId ?? sessions[0]?.sessionId ?? '');
   const [currentId, setCurrentId] = useState<string>(() => activeSessionId || sessions[0]?.sessionId || '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
+
+  const saveRename = async (sessionId: string) => {
+    const name = draftName.replace(/\s+/g, ' ').trim();
+    if (!name) {
+      setRenameError('Enter a session name.');
+      return;
+    }
+    setSavingRename(true);
+    setRenameError(null);
+    try {
+      await onRenameSession(sessionId, name);
+      setEditingId(null);
+    } catch (error) {
+      setRenameError(error instanceof Error ? error.message : 'Could not rename the session.');
+    } finally {
+      setSavingRename(false);
+    }
+  };
 
   useEffect(() => {
     if (!sessions.some((session) => session.sessionId === baselineId)) {
@@ -108,7 +132,44 @@ export function SessionsCompareView({
                       />
                     </td>
                     <td className="py-2.5 pr-3 font-mono font-semibold text-slate-900 whitespace-nowrap">{sess.sessionId}</td>
-                    <td className="py-2.5 pr-3 text-slate-800">{sess.name}</td>
+                    <td className="py-2.5 pr-3 text-slate-800">
+                      {editingId === sess.sessionId ? (
+                        <form
+                          className="flex min-w-[220px] flex-col gap-1"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void saveRename(sess.sessionId);
+                          }}
+                        >
+                          <input
+                            aria-label={`New name for ${sess.sessionId}`}
+                            value={draftName}
+                            maxLength={80}
+                            autoFocus
+                            onChange={(event) => setDraftName(event.target.value)}
+                            className="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button type="submit" disabled={savingRename} className="text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:text-slate-400">
+                              Save name
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingId(null);
+                                setRenameError(null);
+                              }}
+                              className="text-xs text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                          {renameError && <p className="text-[11px] text-red-700">{renameError}</p>}
+                        </form>
+                      ) : (
+                        sess.name
+                      )}
+                    </td>
                     <td className="py-2.5 pr-3 text-slate-600 whitespace-nowrap">
                       {sess.device.model} ({sess.device.osName} {sess.device.osVersion})
                     </td>
@@ -117,6 +178,17 @@ export function SessionsCompareView({
                     <td className="py-2.5 pr-3 text-right capitalize text-slate-700">{sess.status}</td>
                     <td className="py-2.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(sess.sessionId);
+                            setDraftName(sess.name);
+                            setRenameError(null);
+                          }}
+                          className="text-xs font-semibold text-blue-600 hover:text-blue-800"
+                        >
+                          Rename
+                        </button>
                         <button
                           type="button"
                           onClick={() => onSelectSession(sess.sessionId)}

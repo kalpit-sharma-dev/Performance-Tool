@@ -556,6 +556,25 @@ export default function App() {
     }
   };
 
+  const handleRenameSession = async (sessionId: string, name: string) => {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const body = (await res.json()) as SessionData & { error?: string };
+    if (!res.ok) throw new Error(body.error || 'Could not rename the session.');
+    setSessions((prev) => {
+      const next = prev.map((session) => (session.sessionId === body.sessionId ? body : session));
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // The renamed session is already saved on disk.
+      }
+      return next;
+    });
+  };
+
   const handleSaveSettings = async (next: TelemetrySettings) => {
     const withAudit: TelemetrySettings = {
       ...next,
@@ -955,6 +974,7 @@ export default function App() {
                   scoreWeights={settings.scoreWeights}
                   onNavigate={(tab) => setActiveTab(tab as NavTab)}
                   onAcknowledgeAlert={handleAcknowledgeAlert}
+                  onRenameSession={handleRenameSession}
                 />
               )}
               {activeTab === 'dashboards' && <DashboardsView session={activeSession} />}
@@ -1000,6 +1020,7 @@ export default function App() {
                     setActiveSessionId(id);
                   }}
                   onDeleteSessions={(ids) => void handleDeleteSessions(ids)}
+                  onRenameSession={handleRenameSession}
                 />
               )}
               {activeTab === 'reports' && (

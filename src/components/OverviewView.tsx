@@ -18,11 +18,16 @@ interface OverviewViewProps {
   scoreWeights?: PerformanceScoreWeights;
   onNavigate: (tab: string) => void;
   onAcknowledgeAlert: (alertId: string) => void;
+  onRenameSession: (id: string, name: string) => Promise<void>;
 }
 
-export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeAlert }: OverviewViewProps) {
+export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeAlert, onRenameSession }: OverviewViewProps) {
   const [alertSeverity, setAlertSeverity] = useState<'ALL' | 'critical' | 'warning'>('ALL');
   const [alertCategory, setAlertCategory] = useState<string>('ALL');
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState(session.name);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
 
   const metrics = session.metrics;
   const latest = metrics[metrics.length - 1];
@@ -80,7 +85,65 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
       {/* Context strip */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 text-balance">{session.name}</h1>
+          {renaming ? (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const name = draftName.replace(/\s+/g, ' ').trim();
+                if (!name) {
+                  setRenameError('Enter a session name.');
+                  return;
+                }
+                setSavingRename(true);
+                setRenameError(null);
+                void onRenameSession(session.sessionId, name)
+                  .then(() => setRenaming(false))
+                  .catch((error: unknown) => {
+                    setRenameError(error instanceof Error ? error.message : 'Could not rename the session.');
+                  })
+                  .finally(() => setSavingRename(false));
+              }}
+            >
+              <input
+                aria-label="Session name"
+                value={draftName}
+                maxLength={80}
+                autoFocus
+                onChange={(event) => setDraftName(event.target.value)}
+                className="min-w-[220px] rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+              />
+              <button type="submit" disabled={savingRename} className="text-xs font-semibold text-blue-600 hover:text-blue-800 disabled:text-slate-400">
+                Save name
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenaming(false);
+                  setRenameError(null);
+                }}
+                className="text-xs text-slate-600"
+              >
+                Cancel
+              </button>
+              {renameError && <p className="w-full text-xs text-red-700">{renameError}</p>}
+            </form>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900 text-balance">{session.name}</h1>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftName(session.name);
+                  setRenameError(null);
+                  setRenaming(true);
+                }}
+                className="text-xs font-semibold text-blue-600 hover:text-blue-800"
+              >
+                Rename
+              </button>
+            </div>
+          )}
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
             {session.device.manufacturer} {session.device.model} ({session.device.osName} {session.device.osVersion})
             <span className="mx-2 text-slate-300">·</span>

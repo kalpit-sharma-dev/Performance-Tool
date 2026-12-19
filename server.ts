@@ -530,6 +530,38 @@ async function startServer(): Promise<void> {
     res.json(session);
   });
 
+  app.post('/api/sessions/:id/rename', async (req, res) => {
+    const safeId = req.params.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const raw = typeof req.body?.name === 'string' ? req.body.name : '';
+    const name = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) {
+      res.status(400).json({ error: 'Enter a session name.' });
+      return;
+    }
+    if (name.length > 80) {
+      res.status(400).json({ error: 'A session name can be at most 80 characters.' });
+      return;
+    }
+    try {
+      const session = await withCollectorLock(safeId, async () => {
+        const current = readSessionFile(safeId);
+        if (!current || (current.collectionSource !== 'adb' && current.collectionSource !== 'ios' && current.collectionSource !== 'sdk-ingest')) {
+          return null;
+        }
+        current.name = name;
+        writeSessionToDisk(current);
+        return current;
+      });
+      if (!session) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
+      res.json(session);
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not rename the session' });
+    }
+  });
+
   app.post('/api/sessions', async (req, res) => {
     const body = req.body as SessionData;
     if (!body || typeof body.sessionId !== 'string' || !body.application || !body.device) {

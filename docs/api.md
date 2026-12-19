@@ -16,6 +16,10 @@ Returns `sessions`, `devices`, `deviceNotes`, `tools` (`adb` and `ios` booleans)
 
 Returns one `session.json`. `404` when the folder is missing.
 
+`POST /api/sessions/:id/rename`
+
+Body: `{ "name": "Checkout run" }`. Changes only the session name. The name is trimmed and must be 1 to 80 characters. Samples, marks, and collector state stay as they were. `400` when the name is empty or too long. `404` when the session is missing.
+
 `POST /api/sessions`
 
 Creates or replaces a session. The body must include `sessionId`, `device`, and `application`. `metrics`, `alerts`, `logs`, and `marks` default to empty arrays. A bad body returns 400. A write failure returns 500 and does not kill the process.
