@@ -2,7 +2,7 @@
 
 Desktop profiler for Android and iOS. The UI and the API are the same process. Open the dashboard in a browser after the server starts.
 
-Android readings come from `adb`. A phone that is not plugged in is not given made-up live numbers. **Replay sample capture** runs the same parser against recorded `dumpsys` and `/proc` text so the charts can be checked without a handset.
+Android readings come from `adb`. A phone that is not plugged in is not given made-up live numbers. The dashboard lists only sessions read from a phone or posted by the app.
 
 Full documentation is in [docs/](docs/README.md).
 
@@ -13,7 +13,7 @@ Full documentation is in [docs/](docs/README.md).
 - Android profiling: [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`)
 - iPhone profiling: libimobiledevice (`idevice_id`, `ideviceinfo`, `idevicesyslog`, `ideviceinstaller`) and `pymobiledevice3` (`pip install pymobiledevice3`) with Developer Mode on. On a Mac, Xcode’s `xcrun devicectl` can list a phone when libimobiledevice is missing. Listing alone does not collect CPU or FPS.
 
-Neither `adb` nor libimobiledevice is required to open the UI or replay the sample capture.
+Neither `adb` nor libimobiledevice is required to open the UI. Profiling a phone needs the matching device tools.
 
 ## macOS
 
@@ -113,7 +113,7 @@ The left navigation is the product UI:
 | Page | What it shows |
 |---|---|
 | Overview | Score, CPU, memory, FPS, battery, alerts |
-| Live Monitor | Connect a device, start, pause, stop, replay |
+| Live Monitor | Connect a device, start, pause, stop |
 | CPU & Memory | CPU, heap, threads, leak check |
 | Battery & Network | Battery, thermals, byte totals, API latency |
 | Database & Hardware | File I/O and any SQL the app posted |
@@ -129,8 +129,8 @@ Details for every control are in [docs/user-interface.md](docs/user-interface.md
 ## Start a profile from the UI
 
 1. Open **Live Monitor**.
-2. With no phone, click **Replay sample capture**. The first parsed sample is 60 FPS, 18% app CPU, 0 janks, on `LoginActivity`.
-3. With a phone, click **Refresh devices**, pick the device, **Load apps** on Android, check the authorization box, and click **Start device profile**.
+2. Click **Refresh devices**, pick the device, **Load apps** on Android, check the authorization box, and click **Start device profile**.
+3. If the phone is missing, Live Monitor shows the device note and does not invent samples.
 
 Android USB steps: [docs/profiling.md](docs/profiling.md).
 

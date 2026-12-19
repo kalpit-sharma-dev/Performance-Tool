@@ -21,7 +21,7 @@ Session name, device, package, version, and collector source. Four cards:
 - App CPU, average and peak, plus cold, warm, and hot start when a `Displayed` line was captured
 - Memory and the leak check. Peak app memory is Android PSS or iPhone physical footprint. Resident and anonymous figures appear when those samples included them. View count comes from `dumpsys meminfo` when that line exists
 - FPS, jank total, frame P95, API P95, and crash count. API P95 is N/A when no calls were logged
-- Battery percent, energy estimate, temperature, and thermal state
+- Battery percent, device power when current and voltage were read, temperature, and thermal state
 
 The score is a weighted composite of CPU, memory, render, network, and stability. Network is left out of the weight when the session has no API calls. An empty metric series scores N/A.
 
@@ -39,7 +39,7 @@ This is where a capture starts. The charts stay in this page. **Start device pro
 
 **Manual** leaves the phone and the screens to you. **Auto** starts as soon as capture starts. The Live Monitor graph stays on screen until samples arrive, then the tour opens the other pages. A small live chart stays at the top while those pages are open, and the tour returns to Live Monitor. It clicks safe controls and, on Android, taps through the profiled app. Pay, transfer, password, export, and similar controls are not tapped. The tour result is listed on Live Monitor.
 
-**CPU and threads around app launch** shows app CPU, device CPU, app threads, device threads, app memory, and resident memory from a short read before the app is opened and again while it is launching. If the app was not running yet, app CPU and app threads stay empty and the device figures are still shown. A replay has no separate pre-launch read, so that card stays hidden. When a stackshot or debuggerd dump succeeded, **Latest thread stacks** lists the innermost frame of each captured thread.
+**CPU and threads around app launch** shows app CPU, device CPU, app threads, device threads, app memory, and resident memory from a short read before the app is opened and again while it is launching. If the app was not running yet, app CPU and app threads stay empty and the device figures are still shown. When a stackshot or debuggerd dump succeeded, **Latest thread stacks** lists the innermost frame of each captured thread.
 
 **Connect a device**
 
@@ -48,15 +48,14 @@ This is where a capture starts. The charts stay in this page. **Start device pro
 - On Android, **Load apps** fills a dropdown from one `pm list packages` call. Pick an app there, or type a package name. A missing version line does not empty the list
 - Check **This device is authorized for profiling**
 - **Start device profile** opens that app on the phone, then begins sampling
-- **Replay sample capture** runs the recorded Android dumps through the same parser. It is labeled as a capture replay, not as a live phone
 
 **While a session is running**
 
-- **Start Live Capture** / **Resume Live** and pause
+- **Start Live Capture** / **Resume Live** and pause. Resume checks that the same phone is still connected. If it is not, the session stays paused and the reason is shown. A collector error during a running capture stays visible above the chart.
 - **Stop and Save**
 - Sampling: **Low (2s)**, **Standard (1s)**, **Deep (250ms)**. Deep mode cannot sample faster than `dumpsys` answers
 - **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings. The PNG is shown on **UI, Logs & Crashes**. Other sessions get a refusal and no bookmark is stored
-- **System Trace (Perfetto)** on an Android adb session. The `.pftrace` is listed on **Perfetto Trace**. iPhone and replay sessions are refused, and no illustrated timeline is stored
+- **System Trace (Perfetto)** on an Android adb session. The `.pftrace` is listed on **Perfetto Trace**. iPhone sessions are refused, and no illustrated timeline is stored
 - Bookmark form: a label and an optional note, stored on the timeline
 - The chart plots the series you enable in the right-hand metric list. Battery level is on by default with CPU, memory, FPS, and network. Frequency, GPU, frame P95, current, signal, and disk rate are in the same list and start off. That selection is saved in this browser, including after a refresh or a tab change. A group checkbox turns the whole group on, and turns it off only when every series in the group is already on. A gap is left where a sample did not include that field. Negative battery current stays on the chart.
 - Move the pointer across the Live Monitor chart or a dashboard chart. A tooltip follows the pointer and shows that sample's values. Dots sit on the Live Monitor lines at the same sample, and the readout under the chart updates with it.
@@ -70,7 +69,7 @@ App CPU and device CPU are graphed, with CPU frequency when sysfs reported it. A
 
 ## Battery & Network
 
-Battery level, temperature, and signed current share one chart, each on its own scale. A second chart shows upload, download, and signal. Drain, charging state, thermal state, and app mAh from `dumpsys batterystats` stay in the cards when that dump was read. The energy score is labeled as an estimate.
+Battery level, temperature, and signed current share one chart, each on its own scale. A second chart shows upload, download, and signal. Drain, charging state, thermal state, and app mAh from `dumpsys batterystats` stay in the cards when that dump was read. Android leaves the energy score empty. iPhone shows the sysmon power score when that field is present. Device power mW is current times voltage.
 
 Upload and download totals come from UID byte counters after two samples. The component power split (CPU versus radio versus display) is not shown, because these counters do not provide it.
 

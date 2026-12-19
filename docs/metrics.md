@@ -1,6 +1,6 @@
 # Metrics
 
-A value is stored only when the device command or the app’s own post contained it. Missing numbers stay null and the UI shows N/A or UNAVAIL. The energy score is the one estimated field, and the UI labels it as an estimate.
+A value is stored only when the device command or the app’s own post contained it. Missing numbers stay null and the UI shows N/A or UNAVAIL. The dashboard lists only sessions read from a phone or posted by the app. The sample-replay column describes the parser fixture used by the unit tests.
 
 | Signal | Android over USB | Sample replay | iPhone |
 |---|---|---|---|
@@ -31,7 +31,7 @@ A value is stored only when the device command or the app’s own post contained
 | App file I/O | `/proc/<pid>/io` read and write byte deltas, divided by the time since the previous sample. Empty when the phone denies that file | Not in the sample capture | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | Screenshot | `screencap` on demand | Not part of the replay | pymobiledevice3 screenshot on demand |
 | System trace file | `perfetto` on demand, saved as `.pftrace` | Not part of the replay | pymobiledevice3 stackshot JSON on demand |
-| Energy score | Estimate from CPU, radio bytes, and temperature. Not coulomb drain. Device power mW is current times voltage and is labeled separately | Same estimate | sysmon `powerScore` when the snapshot includes it |
+| Energy score | Left empty. Device power mW is current times voltage | Not used by the dashboard | sysmon `powerScore` when the snapshot includes it |
 | Thermal zones | `dumpsys thermalservice` temperature entries, by component name | Same parser | Uncollected. iOS does not expose per-zone temperatures through these tools |
 | Sensors | `dumpsys sensorservice` active sensors, type, rated power, and the batch period the app requested | Not in the sample capture | Uncollected. Motion streams are not sampled as a live rate |
 | GPU frame time | `50th gpu percentile` in gfxinfo, or a graphics frame time when that line exists | Same parser | pymobiledevice3 graphics sample when it includes a frame time or utilization |

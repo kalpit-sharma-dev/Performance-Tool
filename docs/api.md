@@ -10,7 +10,7 @@ Returns `ok`, `storageRoot`, and `sessionsCount`.
 
 `GET /api/sessions`
 
-Returns `sessions`, `devices`, `deviceNotes`, `tools` (`adb` and `ios` booleans), and `settings`. Sessions whose source is `recorded-example` are omitted so fabricated fixtures are not the working set.
+Returns `sessions`, `devices`, `deviceNotes`, `tools` (`adb` and `ios` booleans), and `settings`. The list includes only sessions whose source is `adb`, `ios`, or `sdk-ingest`.
 
 `GET /api/sessions/:id`
 
@@ -42,11 +42,7 @@ Lists third-party packages on an Android serial via `adb shell pm`. `400` when t
 
 `GET /api/profile/self-test`
 
-Runs the parser on the first recorded capture frame and returns `ok`, `frames`, and `warnings`. It does not return the parsed numbers. No phone is required.
-
-`POST /api/profile/replay`
-
-Body: `{ "name": "Android capture replay" }`. Starts a capture-replay session and returns the session, including the first parsed sample.
+Runs the parser on the first recorded capture frame and returns `ok`, `frames`, and `warnings`. It does not return the parsed numbers. No phone is required. This route does not create a session.
 
 `POST /api/profile/start`
 
@@ -65,13 +61,13 @@ Android:
 
 iOS uses `"platform": "ios"` and the bundle id as `packageName`. `authorizedConsent` must be true. `samplingMode` is `low`, `standard`, or `deep`.
 
-`captureMode` may be `manual` or `auto` on start and replay. Auto walks the dashboard and, on Android, taps the profiled app.
+`captureMode` may be `manual` or `auto` on start. Auto walks the dashboard and, on Android, taps the profiled app.
 
 `POST /api/profile/mode` takes `{ "sessionId": "SESSION_ID", "captureMode": "auto" }` and switches a running collector.
 
 `POST /api/sessions/:id/auto-tour` stores the screen timings and clicks from the dashboard tour.
 
-`POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`.
+`POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`. Resume checks that the same phone is still connected. If it is not, the response is `400` and the session stays paused.
 
 `POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone and capture-replay sessions are refused.
 

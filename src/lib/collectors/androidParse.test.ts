@@ -427,6 +427,29 @@ test('resuming one collector pauses the other running collector', async () => {
   }
 });
 
+test('resume refuses an adb session when that phone is not connected', async () => {
+  const sessions = new Map<string, import('../types').SessionData>();
+  attachProfileStore({
+    readSession(id) {
+      return sessions.get(id) ?? null;
+    },
+    writeSession(session) {
+      sessions.set(session.sessionId, session);
+    },
+    readSettings: () => DEFAULT_SETTINGS,
+  });
+  const session = await startReplayProfile({ name: 'Resume device check', samplingMode: 'low' });
+  await stopProfile(session.sessionId);
+  const stored = sessions.get(session.sessionId);
+  assert.ok(stored?.collector);
+  stored.collectionSource = 'adb';
+  stored.status = 'paused';
+  stored.collector = { ...stored.collector, transport: 'adb', serial: 'NOT_CONNECTED_SERIAL' };
+  sessions.set(stored.sessionId, stored);
+  await assert.rejects(() => resumeProfile(stored.sessionId), /not connected|adb/i);
+  assert.equal(sessions.get(stored.sessionId)?.status, 'paused');
+});
+
 test('a frame past the refresh deadline counts as jank when gfxinfo has no jank summary', () => {
   const gfx = parseGfxinfo(
     [

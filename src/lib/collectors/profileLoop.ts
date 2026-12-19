@@ -1909,6 +1909,22 @@ export async function resumeProfile(sessionId: string): Promise<SessionData> {
   if (!existing.collector) {
     throw new Error('This session is a recorded example. Connect a phone and start a device profile to collect CPU, memory, FPS, and render timings.');
   }
+  if (existing.collector.transport === 'adb' || existing.collector.transport === 'ios') {
+    const scanned = await scanHostDevices();
+    const osName = existing.collector.transport === 'ios' ? 'iOS' : 'Android';
+    const connected = scanned.devices.some(
+      (device) => device.deviceId === existing.collector?.serial && device.osName === osName && device.connected
+    );
+    if (!connected) {
+      const note = scanned.notes.find((item) =>
+        existing.collector?.transport === 'adb'
+          ? /adb|Android|USB debugging/i.test(item)
+          : /idevice|iPhone|pymobiledevice|devicectl|libimobiledevice/i.test(item)
+      );
+      const label = osName === 'iOS' ? 'iPhone' : 'Android device';
+      throw new Error(note || `${label} ${existing.collector.serial} is not connected`);
+    }
+  }
   await pauseOtherJobs(sessionId);
   let job = jobs.get(sessionId);
   if (!job) {

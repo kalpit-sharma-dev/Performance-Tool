@@ -487,7 +487,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Heap Snapshots &amp; Before/After Comparison</h2>
-              <p className="text-xs text-slate-500">Compare retained allocations across screen open/close transitions</p>
+              <p className="text-xs text-slate-500">Memory and view count copied from samples already stored on this session. A view count is not a heap-dump retained set.</p>
             </div>
           </div>
 
@@ -500,7 +500,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
                   <th className="py-2 pr-3 font-semibold text-right">Memory (MB)</th>
                   <th className="py-2 pr-3 font-semibold text-right">Dalvik</th>
                   <th className="py-2 pr-3 font-semibold text-right">Native</th>
-                  <th className="py-2 font-semibold text-right">Retained Objs</th>
+                  <th className="py-2 font-semibold text-right">Views</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

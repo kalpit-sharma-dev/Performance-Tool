@@ -28,7 +28,7 @@ Wait until the terminal prints:
 MPIDP server listening on http://localhost:3000
 ```
 
-Open http://localhost:3000 in a browser. The first page is **Overview**. With no saved capture, the main area says to start a profile or replay a sample from **Live Monitor**.
+Open http://localhost:3000 in a browser. The first page is **Overview**. With no saved capture, the main area says to start a profile from **Live Monitor**.
 
 Stop the server with Ctrl+C in that terminal.
 

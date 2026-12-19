@@ -75,14 +75,6 @@ On macOS, if libimobiledevice is not installed, `xcrun devicectl list devices` c
 
 Start from **Live Monitor**: refresh, select the phone, choose or type the bundle id, authorize, **Start device profile**.
 
-## Replay sample capture
-
-**Replay sample capture** on **Live Monitor** does not talk to a phone. It feeds eight recorded Android dumps through `parseAndroidSample`, the same function a live `adb` sample uses. Use it to confirm the UI and the parser.
-
-The first frame is 60 FPS, 18% app CPU, about 371 MB PSS, 0 janks, on `LoginActivity`, with frame P95 28 ms and 86 views when the meminfo fixture includes them. Later frames drop to about 22 FPS with jank, higher CPU, and a larger PSS. The replay does not include `Displayed` lines, so cold, warm, and hot start stay empty. It also does not include HTTP log lines, so the API table stays empty.
-
-The session source is `capture-replay`.
-
 ## Sampling and overhead
 
 | Mode | Requested interval |

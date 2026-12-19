@@ -360,6 +360,18 @@ export function LiveProfilerView({
     return session.metrics.slice(s, e + 1);
   }, [session.metrics, zoomRange]);
 
+  const lastSampleOffset = session.metrics.at(-1)?.offsetMs ?? -1;
+  const collectorIssue = isStreaming
+    ? [...session.logs]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.module === 'Collector' &&
+            (entry.level === 'ERROR' || entry.level === 'WARN') &&
+            entry.offsetMs >= lastSampleOffset
+        )
+    : undefined;
+
   const chartWidth = 860;
   const chartHeight = 420;
   const padLeft = 52;
@@ -549,6 +561,9 @@ export function LiveProfilerView({
       )}
       {streamNotice && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">{streamNotice}</div>
+      )}
+      {collectorIssue && collectorIssue.message !== streamNotice && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">{collectorIssue.message}</div>
       )}
       {platformNotes.length > 0 && connectedDevices.length === 0 && (
         <p className="text-xs text-slate-500">{platformNotes[0]}</p>
