@@ -1423,10 +1423,11 @@ async function appendIosSyslog(job: ActiveJob, session: SessionData, serial: str
   const syslog = await execCommand(resolveHostTool('idevicesyslog'), ['-u', serial], 1500);
   const text = String(syslog.stdout);
   const radio = parseIosRadioText(text);
-  if (!text.trim()) {
+  if (syslog.missing) {
     rememberWarnings(job, session, ['idevicesyslog could not be read'], offsetMs);
     return radio;
   }
+  if (!text.trim()) return radio;
   const lines = text
     .split('\n')
     .map((line) => line.trim())
