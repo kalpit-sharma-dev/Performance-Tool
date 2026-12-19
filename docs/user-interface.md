@@ -99,7 +99,7 @@ Lists saved sessions, selects the active one, and compares two sessions on CPU, 
 
 ## Reports & Export
 
-The HTML report and the print preview include the operating-system fact sheet, a chart section for every dashboard, the sample checkpoint table, device components, threads, alerts, and crashes, in addition to the score, incident, SDK, API, and log sections. A chart is omitted when that signal was not collected, and the report names it.
+The HTML report and the print preview include the operating-system fact sheet, a chart section for every dashboard, the sample checkpoint table, device components, threads, alerts, and crashes, in addition to the score, incident, SDK, API, and log sections. API P95 is N/A when no calls were logged. A chart is omitted when that signal was not collected, and the report names it.
 
 Exports the active session:
 

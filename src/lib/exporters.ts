@@ -296,7 +296,7 @@ export function buildStandaloneHtmlReport(session: SessionData, compareWith?: Se
     <div class="kpi"><div class="kpi-label">Avg App CPU</div><div class="kpi-val">${avgCpu === 'N/A' ? 'N/A' : `${avgCpu}%`}</div></div>
     <div class="kpi"><div class="kpi-label">Peak app memory</div><div class="kpi-val">${peakMem === 'N/A' ? 'N/A' : `${peakMem} MB`}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Render Frame Rate</div><div class="kpi-val">${avgFps === 'N/A' ? 'N/A' : `${avgFps} FPS`}</div></div>
-    <div class="kpi"><div class="kpi-label">API P95 Latency</div><div class="kpi-val">${apiStats.p95} ms</div></div>
+    <div class="kpi"><div class="kpi-label">API P95 Latency</div><div class="kpi-val">${session.apis.length === 0 ? 'N/A' : `${apiStats.p95} ms`}</div></div>
   </div>
 
   <div class="card">

@@ -296,7 +296,7 @@ export function ReportsExportView({ session, sessions, encryptLocalExports }: Re
             </div>
             <div>
               <div className="text-slate-500">API P95 Latency</div>
-              <div className="font-mono font-bold text-slate-900">{apiStats.p95} ms</div>
+              <div className="font-mono font-bold text-slate-900">{session.apis.length === 0 ? 'N/A' : `${apiStats.p95} ms`}</div>
             </div>
             <div>
               <div className="text-slate-500">Crashes / ANRs</div>
