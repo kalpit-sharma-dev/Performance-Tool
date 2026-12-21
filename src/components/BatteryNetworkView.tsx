@@ -79,7 +79,7 @@ export function BatteryNetworkView({ session }: BatteryNetworkViewProps) {
             {avgPower == null ? 'N/A' : `${avgPower.toFixed(0)} mW`} <span className="text-xs font-normal text-slate-500">avg</span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Peak {peakPower == null ? 'N/A' : `${peakPower.toFixed(0)} mW`} · App mAh {latest?.appBatteryMah == null ? 'N/A' : latest.appBatteryMah.toFixed(2)} · {session.device.capabilities.batteryDrainApp}
+            Peak {peakPower == null ? 'N/A' : `${peakPower.toFixed(0)} mW`} · App mAh {latest?.appBatteryMah == null ? 'N/A' : latest.appBatteryMah.toFixed(2)} · {session.device.capabilities?.batteryDrainApp ?? 'unavailable'}
           </p>
         </div>
 

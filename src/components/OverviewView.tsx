@@ -233,7 +233,7 @@ export function OverviewView({ session, scoreWeights, onNavigate, onAcknowledgeA
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Temp {latest?.batteryTempC == null ? '—' : latest.batteryTempC.toFixed(1)} °C · Thermal {latest?.thermalState ?? 'UNAVAIL'} ({session.device.capabilities.batteryDrainApp})
+            Temp {latest?.batteryTempC == null ? '—' : latest.batteryTempC.toFixed(1)} °C · Thermal {latest?.thermalState ?? 'UNAVAIL'} ({session.device.capabilities?.batteryDrainApp ?? 'unavailable'})
           </p>
         </div>
       </div>

@@ -635,7 +635,7 @@ export interface CollectorState {
 
 export interface SessionAttachment {
   id: string;
-  kind: 'screenshot' | 'perfetto' | 'stackshot';
+  kind: 'screenshot' | 'perfetto' | 'stackshot' | 'heap-profile' | 'cpu-profile';
   file: string;
   bytes: number;
   capturedAt: string;
@@ -714,6 +714,8 @@ export interface SessionData {
   userJourneys?: JourneyStepRecord[];
   distributedTraces?: DistributedTraceSpan[];
   perfettoTrace?: PerfettoTraceData;
+  /** Facts read from a saved .pftrace by Perfetto trace processor. The timeline stays in the Perfetto UI. */
+  perfettoSummaries?: import('./perfettoSummary').PerfettoTraceSummary[];
   /** Files captured from the device, such as screenshots and .pftrace traces. */
   attachments?: SessionAttachment[];
   notes: string;

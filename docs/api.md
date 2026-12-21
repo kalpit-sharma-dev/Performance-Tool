@@ -69,13 +69,15 @@ iOS uses `"platform": "ios"` and the bundle id as `packageName`. `authorizedCons
 
 `POST /api/profile/pause`, `/api/profile/resume`, and `/api/profile/stop` take `{ "sessionId": "SESSION_ID" }`. Resume checks that the same phone is still connected. If it is not, the response is `400` and the session stays paused.
 
-`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`. iPhone sessions are refused.
+`POST /api/profile/screenshot` takes `{ "sessionId": "SESSION_ID" }` for an Android or iPhone session. Returns `403` when screenshots are disabled. The PNG is written under the session `attachments/` folder and recorded on the session. The response includes `file`, `bytes`, and `attachment`.
 
-`POST /api/profile/trace` takes `{ "sessionId": "SESSION_ID" }` for an Android adb session, writes a `.pftrace` under `attachments/`, and records it on the session. The response includes `attachment`.
+`POST /api/profile/trace` takes `{ "sessionId": "SESSION_ID", "durationSec": 10 }` for an Android adb session. `durationSec` may be 3, 10, or 20, and defaults to 10. The route writes a `.pftrace` under `attachments/` and records it on the session. When trace processor can read the file, `summary` holds FrameTimeline, thread-wait, and binder totals. An iPhone session saves a stackshot.
+
+`POST /api/profile/heap` and `POST /api/profile/cpu-profile` take the same body and save a heapprofd or linux.perf trace for the profiled Android package.
 
 `GET /api/sessions/:id/attachments/:file` sends one saved PNG or `.pftrace`. The file name must be a single path segment.
 
-`POST /api/sessions` keeps attachments, API calls, crashes, system events, database rows, journeys, spans, hardware timings, and SDK rows already on disk when the incoming body does not include them. A save from the dashboard cannot delete a file the collector just wrote.
+`POST /api/sessions` keeps attachments, API calls, crashes, system events, database rows, journeys, spans, hardware timings, and SDK rows already on disk when the incoming body does not include them. A save from the dashboard cannot delete a file the collector just wrote. A payload without `sessionId`, `application`, `device`, or `startTime` is rejected and is not written.
 
 ## Ingest
 

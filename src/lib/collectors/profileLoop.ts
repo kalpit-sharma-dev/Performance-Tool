@@ -1385,14 +1385,17 @@ async function appendIosSample(job: ActiveJob, session: SessionData): Promise<vo
   }
   job.samplesTaken += 1;
   if (system.cpuCount && system.cpuCount > 0) session.device.cpuCores = system.cpuCount;
+  const previous = session.device.capabilities;
   session.device.capabilities = {
-    ...session.device.capabilities,
-    appCpu: point.appCpuPercent == null ? session.device.capabilities.appCpu : 'available',
-    deviceCpu: point.deviceCpuPercent == null ? session.device.capabilities.deviceCpu : 'available',
-    perCoreCpu: system.perCoreCpuPercent ? 'available' : session.device.capabilities.perCoreCpu,
+    dalvikHeap: previous?.dalvikHeap ?? 'unavailable',
+    thermalState: previous?.thermalState ?? 'unavailable',
+    anrDiagnostics: previous?.anrDiagnostics ?? 'unavailable',
+    appCpu: point.appCpuPercent == null ? previous?.appCpu ?? 'unavailable' : 'available',
+    deviceCpu: point.deviceCpuPercent == null ? previous?.deviceCpu ?? 'unavailable' : 'available',
+    perCoreCpu: system.perCoreCpuPercent ? 'available' : previous?.perCoreCpu ?? 'unavailable',
     frameJank: renderJanks == null ? 'unavailable' : 'available',
-    networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? session.device.capabilities.networkSpeed : 'available',
-    nativeHeap: point.anonMemoryMb == null && point.nativeMemoryMb == null ? session.device.capabilities.nativeHeap : 'available',
+    networkSpeed: point.networkUploadKb == null && point.networkDownloadKb == null ? previous?.networkSpeed ?? 'unavailable' : 'available',
+    nativeHeap: point.anonMemoryMb == null && point.nativeMemoryMb == null ? previous?.nativeHeap ?? 'unavailable' : 'available',
     batteryDrainApp: 'unavailable',
   };
   session.screens = screensFromMetrics(session.metrics);
@@ -1998,23 +2001,7 @@ export async function captureAndroidScreenshot(serial: string): Promise<Buffer> 
   return buffer;
 }
 
-export async function captureAndroidTrace(serial: string, destFile: string): Promise<{ bytes: number; pulledTo: string }> {
-  const safe = assertId(serial, 'serial');
-  const remote = '/data/misc/perfetto-traces/mpidp.pftrace';
-  const recorded = await execCommand(
-    adbBin(),
-    ['-s', safe, 'shell', 'perfetto', '-o', remote, '-t', '3s', 'sched', 'freq', 'idle', 'am', 'wm', 'gfx', 'view'],
-    20000
-  );
-  if (recorded.missing) throw new Error('adb is not installed');
-  if (recorded.code !== 0) {
-    throw new Error(recorded.stderr.trim() || String(recorded.stdout).trim() || 'perfetto capture failed');
-  }
-  const pulled = await execCommand(adbBin(), ['-s', safe, 'pull', remote, destFile], 15000);
-  if (pulled.code !== 0) throw new Error(pulled.stderr.trim() || 'adb pull failed');
-  const { statSync } = await import('node:fs');
-  return { bytes: statSync(destFile).size, pulledTo: destFile };
-}
+export { captureAndroidTrace } from './perfettoCapture';
 
 export function selfTestProfile(): { frames: number; sample: ReturnType<typeof parseAndroidSample> } {
   return { frames: REPLAY_FRAME_COUNT, sample: parseAndroidSample(buildReplaySample(0)) };

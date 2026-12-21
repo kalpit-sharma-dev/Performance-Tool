@@ -55,7 +55,7 @@ This is where a capture starts. The charts stay in this page. **Start device pro
 - **Stop and Save**
 - Sampling: **Low (2s)**, **Standard (1s)**, **Deep (250ms)**. Deep mode cannot sample faster than `dumpsys` answers
 - **Capture Screenshot** on an Android adb session, unless screenshots are disabled in settings. The PNG is shown on **UI, Logs & Crashes**. Other sessions get a refusal and no bookmark is stored
-- **System Trace (Perfetto)** on an Android adb session. The `.pftrace` is listed on **Perfetto Trace**. iPhone sessions are refused, and no illustrated timeline is stored
+- **System Trace** on an Android session records a Perfetto file for 3, 10, or 20 seconds. The config asks for scheduling, binder, the profiled app, and FrameTimeline. If the phone rejects that config, the capture falls back to the light Perfetto categories. The `.pftrace` is listed on **Perfetto Trace**. An iPhone session saves a stackshot instead
 - Bookmark form: a label and an optional note, stored on the timeline
 - The chart plots the series you enable in the right-hand metric list. Battery level is on by default with CPU, memory, FPS, and network. Frequency, GPU, frame P95, current, signal, and disk rate are in the same list and start off. That selection is saved in this browser, including after a refresh or a tab change. A group checkbox turns the whole group on, and turns it off only when every series in the group is already on. A gap is left where a sample did not include that field. Negative battery current stays on the chart.
 - Move the pointer across the Live Monitor chart or a dashboard chart. A tooltip follows the pointer and shows that sample's values. Dots sit on the Live Monitor lines at the same sample, and the readout under the chart updates with it.
@@ -87,7 +87,7 @@ User-journey steps and distributed spans posted to `/api/ingest`. A USB collecto
 
 ## Perfetto Trace
 
-Captured `.pftrace` files are listed with a download link. Open a file in the Perfetto UI. MPIDP does not parse the binary into slices and does not draw an illustrated timeline for a live session.
+Captured `.pftrace` files are listed with a download link. Open a file in the Perfetto UI. MPIDP does not draw the timeline. When `trace_processor` is installed, the page lists FrameTimeline jank types, thread wait time, and binder totals read from that file. **Capture heap profile** and **Capture CPU profile** save separate Perfetto files for the profiled Android app. Those captures fail with the phone's error when heapprofd or linux.perf is unavailable, or when the app is not profileable.
 
 ## UI, Logs & Crashes
 

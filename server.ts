@@ -18,9 +18,15 @@ import { postedDbQuery, postedHardware, postedJourney, postedSdk, postedSpan } f
 import { sanitizeEndpoint } from './src/lib/collectors/httpCalls';
 import { parseStackshot, stacksToHotspots, threadSamplesFromStacks } from './src/lib/collectors/stackSample';
 import {
+  captureAndroidCpuProfile,
+  captureAndroidHeapProfile,
+  captureAndroidTrace,
+  parseTraceDurationSec,
+} from './src/lib/collectors/perfettoCapture';
+import { summarizePerfettoTrace } from './src/lib/perfettoSummary';
+import {
   attachProfileStore,
   captureAndroidScreenshot,
-  captureAndroidTrace,
   captureIosScreenshot,
   captureIosStackshot,
   listIosApps,
@@ -225,6 +231,7 @@ function readAllSessionsFromDisk(): SessionData[] {
     if (fs.existsSync(file)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionData;
+        if (typeof parsed.startTime !== 'string' || !parsed.startTime) continue;
         sessions.push(parsed);
       } catch {
         // Ignore malformed file
@@ -252,6 +259,34 @@ function mergeBySpanId<T extends { spanId: string }>(current: T[] | undefined, i
   const merged = new Map<string, T>();
   for (const item of [...(current ?? []), ...(incoming ?? [])]) merged.set(item.spanId, item);
   return [...merged.values()];
+}
+
+async function captureAndroidProfileFile(
+  req: express.Request,
+  res: express.Response,
+  kind: 'heap' | 'cpu'
+): Promise<void> {
+  const session = readSessionFile(String(req.body?.sessionId ?? ''));
+  if (!session?.collector?.serial || session.collector.transport !== 'adb') {
+    res.status(400).json({ error: 'Heap and CPU profiles are captured from a connected Android session.' });
+    return;
+  }
+  try {
+    const durationSec = parseTraceDurationSec(req.body?.durationSec);
+    const dir = path.join(SESSIONS_DIR, session.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'), 'attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, `${kind === 'heap' ? 'heap' : 'cpu'}_${Date.now()}.pftrace`);
+    const pulled = kind === 'heap'
+      ? await captureAndroidHeapProfile(session.collector.serial, dest, session.application.packageName, durationSec)
+      : await captureAndroidCpuProfile(session.collector.serial, dest, session.application.packageName, durationSec);
+    const attachment = await withCollectorLock(session.sessionId, async () => {
+      const current = readSessionFile(session.sessionId) ?? session;
+      return rememberAttachment(current, kind === 'heap' ? 'heap-profile' : 'cpu-profile', dest, pulled.bytes);
+    });
+    res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest), attachment, session: readSessionFile(session.sessionId) });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Profile capture failed' });
+  }
 }
 
 function rememberAttachment(session: SessionData, kind: SessionAttachment['kind'], file: string, bytes: number): SessionAttachment {
@@ -463,16 +498,31 @@ async function startServer(): Promise<void> {
         res.json({ ok: true, bytes: Buffer.byteLength(body), file: path.basename(dest), attachment });
         return;
       }
+      const durationSec = parseTraceDurationSec(req.body?.durationSec);
       const dest = path.join(dir, `trace_${Date.now()}.pftrace`);
-      const pulled = await captureAndroidTrace(session.collector.serial, dest);
+      const pulled = await captureAndroidTrace(session.collector.serial, dest, session.application.packageName, durationSec);
+      const summary = await summarizePerfettoTrace(dest, session.application.packageName, path.basename(dest));
+      if (!pulled.usedFrameTimelineConfig) {
+        summary.note = `${summary.note} The phone rejected the FrameTimeline config, so this file was recorded with the light Perfetto categories.`;
+      }
       const attachment = await withCollectorLock(session.sessionId, async () => {
         const current = readSessionFile(session.sessionId) ?? session;
+        current.perfettoSummaries = [...(current.perfettoSummaries ?? []).filter((item) => item.file !== summary.file), summary].slice(-8);
+        writeSessionToDisk(current);
         return rememberAttachment(current, 'perfetto', dest, pulled.bytes);
       });
-      res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest), attachment });
+      res.json({ ok: true, bytes: pulled.bytes, file: path.basename(dest), attachment, summary, session: readSessionFile(session.sessionId) });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Perfetto capture failed' });
     }
+  });
+
+  app.post('/api/profile/heap', async (req, res) => {
+    await captureAndroidProfileFile(req, res, 'heap');
+  });
+
+  app.post('/api/profile/cpu-profile', async (req, res) => {
+    await captureAndroidProfileFile(req, res, 'cpu');
   });
 
   app.get('/api/sessions/:id/attachments/:file', (req, res) => {
@@ -570,7 +620,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/sessions', async (req, res) => {
     const body = req.body as SessionData;
-    if (!body || typeof body.sessionId !== 'string' || !body.application || !body.device) {
+    if (!body || typeof body.sessionId !== 'string' || !body.application || !body.device || typeof body.startTime !== 'string' || !body.startTime) {
       res.status(400).json({ error: 'Invalid session payload' });
       return;
     }
@@ -578,6 +628,9 @@ async function startServer(): Promise<void> {
     if (!Array.isArray(body.alerts)) body.alerts = [];
     if (!Array.isArray(body.logs)) body.logs = [];
     if (!Array.isArray(body.marks)) body.marks = [];
+    if (!Array.isArray(body.apis)) body.apis = [];
+    if (!Array.isArray(body.crashes)) body.crashes = [];
+    if (!Array.isArray(body.cpuHotspots)) body.cpuHotspots = [];
     try {
       await withCollectorLock(body.sessionId, async () => {
         const disk = readSessionFile(body.sessionId);
@@ -601,6 +654,7 @@ async function startServer(): Promise<void> {
           body.userJourneys = mergeById(disk.userJourneys ?? [], body.userJourneys ?? []);
           body.distributedTraces = mergeBySpanId(disk.distributedTraces, body.distributedTraces);
           body.sdks = mergeById(disk.sdks ?? [], body.sdks ?? []);
+          if (!body.perfettoSummaries && disk.perfettoSummaries) body.perfettoSummaries = disk.perfettoSummaries;
           if (isProfiling(body.sessionId) && (disk.componentReadings?.length ?? 0) > (body.componentReadings?.length ?? 0)) {
             body.componentReadings = disk.componentReadings;
           }

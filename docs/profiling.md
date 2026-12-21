@@ -26,7 +26,7 @@ What each sample tries to read is listed in [metrics.md](metrics.md). Fields the
 
 **Screenshot** runs `adb exec-out screencap -p` and writes a PNG under `data/MobilePerformanceTool/sessions/<id>/attachments/`. The file is recorded on the session and shown on **UI, Logs & Crashes**. Settings can disable this. A session that is not an Android adb profile is refused, and no screenshot bookmark is stored.
 
-**Perfetto** runs a short `perfetto` capture on the device and pulls a `.pftrace` into the same `attachments/` folder. The file is listed on **Perfetto Trace**. Open it in the Perfetto UI. MPIDP does not parse the binary trace into a flame graph and does not invent a timeline when the device is not connected.
+**Perfetto** records a system trace on the phone for the selected duration and pulls the `.pftrace` into the same `attachments/` folder. The text config is pushed to the phone and passed to `perfetto -c`, because `adb shell` does not reliably forward the config on stdin. The trace asks for scheduling, binder, the profiled app, and FrameTimeline. The file is listed on **Perfetto Trace**. Open it in the Perfetto UI. If `trace_processor` is on the host, MPIDP reads FrameTimeline jank types, thread wait, and binder totals from that file. It does not redraw the timeline. Heap and CPU profiles are separate captures on the Perfetto Trace page.
 
 **Views on a slow frame.** When a sample is janky or the screen took at least 1500 ms to show, the collector runs `uiautomator dump` and stores the resource ids and classes on that sample. The UI fix list uses those ids to say where on the screen to look. A dump is skipped when the same screen was dumped in the last 4 seconds.
 

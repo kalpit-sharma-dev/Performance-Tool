@@ -649,7 +649,10 @@ export default function App() {
     }
   };
 
-  const handleCaptureArtifact = async (kind: 'screenshot' | 'system_trace'): Promise<{ ok: boolean; message: string }> => {
+  const handleCaptureArtifact = async (
+    kind: 'screenshot' | 'system_trace',
+    durationSec?: 3 | 10 | 20
+  ): Promise<{ ok: boolean; message: string }> => {
     if (kind === 'screenshot' && settings.disableScreenshots) {
       return {
         ok: false,
@@ -672,11 +675,19 @@ export default function App() {
       const res = await fetch(kind === 'screenshot' ? '/api/profile/screenshot' : '/api/profile/trace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: activeSession.sessionId }),
+        body: JSON.stringify({ sessionId: activeSession.sessionId, durationSec }),
       });
-      const body = (await res.json()) as { error?: string; bytes?: number; file?: string; attachment?: SessionAttachment };
+      const body = (await res.json()) as {
+        error?: string;
+        bytes?: number;
+        file?: string;
+        attachment?: SessionAttachment;
+        session?: SessionData;
+        summary?: { note?: string };
+      };
       if (!res.ok) return { ok: false, message: body.error || 'Device capture failed' };
-      if (body.attachment) {
+      if (body.session) adoptMeasuredSession(body.session);
+      else if (body.attachment) {
         const attachment = body.attachment;
         updateActiveSession(
           (curr) => ({
@@ -687,10 +698,30 @@ export default function App() {
         );
       }
       const label = kind === 'screenshot' ? 'screenshot' : 'Perfetto trace';
+      const summaryNote = body.summary?.note ? ` ${body.summary.note}` : '';
       return {
         ok: true,
-        message: `Saved ${label} ${body.file} (${body.bytes} bytes) from ${activeSession.collector.serial}.`,
+        message: `Saved ${label} ${body.file} (${body.bytes} bytes) from ${activeSession.collector.serial}.${summaryNote}`,
       };
+    } catch {
+      return { ok: false, message: 'Profiler API is unreachable.' };
+    }
+  };
+
+  const handleCaptureProfile = async (kind: 'heap' | 'cpu', durationSec: 3 | 10 | 20): Promise<{ ok: boolean; message: string }> => {
+    if (activeSession.collector?.transport !== 'adb' || !activeSession.collector.serial) {
+      return { ok: false, message: 'Heap and CPU profiles are captured from a connected Android session.' };
+    }
+    try {
+      const res = await fetch(kind === 'heap' ? '/api/profile/heap' : '/api/profile/cpu-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSession.sessionId, durationSec }),
+      });
+      const body = (await res.json()) as { error?: string; file?: string; bytes?: number; session?: SessionData };
+      if (!res.ok) return { ok: false, message: body.error || 'Profile capture failed' };
+      if (body.session) adoptMeasuredSession(body.session);
+      return { ok: true, message: `Saved ${body.file} (${body.bytes} bytes). Open it in the Perfetto UI.` };
     } catch {
       return { ok: false, message: 'Profiler API is unreachable.' };
     }
@@ -1012,6 +1043,7 @@ export default function App() {
                 <PerfettoProfilerView
                   session={activeSession}
                   onUpdatePerfettoTrace={handleUpdatePerfettoTrace}
+                  onCaptureProfile={handleCaptureProfile}
                 />
               )}
               {activeTab === 'logs_crashes' && <UiLogsCrashesView session={activeSession} />}

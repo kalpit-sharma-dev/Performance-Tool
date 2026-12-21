@@ -198,7 +198,7 @@ export function CpuMemoryView({ session }: CpuMemoryViewProps) {
           </div>
 
           <div className="mt-4 space-y-2.5">
-            {session.device.capabilities.perCoreCpu === 'unavailable' ? (
+            {session.device.capabilities?.perCoreCpu === 'unavailable' ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 Per-core CPU telemetry is marked <strong>unavailable</strong> on {session.device.osName} {session.device.osVersion}. App process CPU is shown only when a collector actually measured it.
               </div>

@@ -28,6 +28,7 @@ import type {
 interface PerfettoProfilerViewProps {
   session: SessionData;
   onUpdatePerfettoTrace: (nextTrace: PerfettoTraceData) => void;
+  onCaptureProfile?: (kind: 'heap' | 'cpu', durationSec: 3 | 10 | 20) => Promise<{ ok: boolean; message: string }>;
 }
 
 type InspectorTab = 'selection' | 'frames_ipc' | 'sql' | 'probes';
@@ -747,12 +748,112 @@ function PerfettoTraceCanvas({
   );
 }
 
+function TraceSummaries({ session }: { session: SessionData }) {
+  const summaries = session.perfettoSummaries ?? [];
+  if (summaries.length === 0) return null;
+  return (
+    <div className="space-y-3">
+      {summaries.map((summary) => (
+        <div key={summary.file} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
+          <h2 className="text-sm font-semibold text-slate-900">Trace facts from {summary.file}</h2>
+          <p className="mt-1 text-slate-500">{summary.note}</p>
+          {summary.analyzed && (
+            <div className="mt-3 grid gap-3 md:grid-cols-3">
+              <div>
+                <div className="font-semibold text-slate-800">FrameTimeline</div>
+                <p className="mt-1 text-slate-600">
+                  {summary.frameCount == null ? 'No FrameTimeline rows for this package.' : `${summary.frameCount} frames for ${summary.packageName}.`}
+                </p>
+                <ul className="mt-1 space-y-0.5 text-slate-700">
+                  {summary.jank.map((row) => (
+                    <li key={row.jankType}>{row.jankType}: {row.frames}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <div className="font-semibold text-slate-800">Thread wait</div>
+                {summary.threadWait ? (
+                  <ul className="mt-1 space-y-0.5 text-slate-700">
+                    <li>Running: {summary.threadWait.runningMs == null ? 'N/A' : `${summary.threadWait.runningMs.toFixed(1)} ms`}</li>
+                    <li>Runnable, not running: {summary.threadWait.runnableMs == null ? 'N/A' : `${summary.threadWait.runnableMs.toFixed(1)} ms`}</li>
+                    <li>Sleeping: {summary.threadWait.sleepingMs == null ? 'N/A' : `${summary.threadWait.sleepingMs.toFixed(1)} ms`}</li>
+                    <li>Uninterruptible sleep: {summary.threadWait.uninterruptibleMs == null ? 'N/A' : `${summary.threadWait.uninterruptibleMs.toFixed(1)} ms`}</li>
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-slate-600">Thread states were not in this trace.</p>
+                )}
+              </div>
+              <div>
+                <div className="font-semibold text-slate-800">Binder</div>
+                <p className="mt-1 text-slate-600">
+                  {summary.binderCount == null
+                    ? 'Binder slices were not read.'
+                    : `${summary.binderCount} binder slices, ${summary.binderMs == null ? 'N/A' : `${summary.binderMs.toFixed(1)} ms`}.`}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProfileCapture({
+  session,
+  onCaptureProfile,
+}: {
+  session: SessionData;
+  onCaptureProfile?: PerfettoProfilerViewProps['onCaptureProfile'];
+}) {
+  const [durationSec, setDurationSec] = useState<3 | 10 | 20>(10);
+  const [notice, setNotice] = useState<string | null>(null);
+  if (session.collectionSource !== 'adb' || !onCaptureProfile) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
+      <h2 className="text-sm font-semibold text-slate-900">Heap and CPU profiles</h2>
+      <p className="mt-1 text-slate-500">
+        These are separate Perfetto captures. A heap profile needs heapprofd, and a CPU profile needs linux.perf. On a production phone the app must be debuggable or profileable. The file opens in the Perfetto UI. MPIDP does not redraw the allocation or call stacks.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Profile duration"
+          value={durationSec}
+          onChange={(event) => setDurationSec(Number(event.target.value) as 3 | 10 | 20)}
+          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+        >
+          <option value={3}>3s</option>
+          <option value={10}>10s</option>
+          <option value={20}>20s</option>
+        </select>
+        <button
+          type="button"
+          className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-800"
+          onClick={() => void onCaptureProfile('heap', durationSec).then((result) => setNotice(result.message))}
+        >
+          Capture heap profile
+        </button>
+        <button
+          type="button"
+          className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-800"
+          onClick={() => void onCaptureProfile('cpu', durationSec).then((result) => setNotice(result.message))}
+        >
+          Capture CPU profile
+        </button>
+      </div>
+      {notice && <p className="mt-2 text-slate-700">{notice}</p>}
+    </div>
+  );
+}
+
 function CapturedTraceFiles({ session }: { session: SessionData }) {
-  const files = (session.attachments ?? []).filter((item) => item.kind === 'perfetto' || item.kind === 'stackshot');
+  const files = (session.attachments ?? []).filter(
+    (item) => item.kind === 'perfetto' || item.kind === 'stackshot' || item.kind === 'heap-profile' || item.kind === 'cpu-profile'
+  );
   if (files.length === 0) return null;
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="text-sm font-semibold text-slate-900">Captured .pftrace files</h2>
+      <h2 className="text-sm font-semibold text-slate-900">Captured Perfetto files</h2>
       <p className="mt-1 text-xs text-slate-500">
         A .pftrace opens in the Perfetto UI. A stackshot JSON is the sampled call stacks pymobiledevice3 returned from the iPhone. MPIDP does not turn either file into a flame graph.
       </p>
@@ -773,16 +874,18 @@ function CapturedTraceFiles({ session }: { session: SessionData }) {
   );
 }
 
-export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: PerfettoProfilerViewProps) {
+export function PerfettoProfilerView({ session, onUpdatePerfettoTrace, onCaptureProfile }: PerfettoProfilerViewProps) {
   if (!session.perfettoTrace) {
     return (
       <div className="space-y-4">
         <div className="border-b border-slate-200 pb-4">
           <h1 className="text-xl font-bold tracking-tight text-slate-900">Perfetto &amp; OS System Trace Profiler</h1>
           <p className="mt-1 text-xs text-slate-500">
-            This page does not draw an illustrated trace. Capture a Perfetto file from Live Monitor on a connected Android session. The file is listed here and opens in the Perfetto UI.
+            This page does not draw an illustrated trace. Capture a Perfetto file from Live Monitor on a connected Android session. The file is listed here and opens in the Perfetto UI. When trace processor is installed, FrameTimeline jank types, thread wait, and binder totals from that file are listed below.
           </p>
         </div>
+        <ProfileCapture session={session} onCaptureProfile={onCaptureProfile} />
+        <TraceSummaries session={session} />
         <CapturedTraceFiles session={session} />
       </div>
     );
@@ -790,6 +893,8 @@ export function PerfettoProfilerView({ session, onUpdatePerfettoTrace }: Perfett
 
   return (
     <div className="space-y-4">
+      <ProfileCapture session={session} onCaptureProfile={onCaptureProfile} />
+      <TraceSummaries session={session} />
       <CapturedTraceFiles session={session} />
       <PerfettoTraceCanvas
         key={session.perfettoTrace.traceId}

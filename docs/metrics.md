@@ -30,7 +30,9 @@ A value is stored only when the device command or the app’s own post contained
 | Screen on, network change, low memory | Matching logcat lines, stored as system events | Uncollected |
 | App file I/O | `/proc/<pid>/io` read and write byte deltas, divided by the time since the previous sample. Empty when the phone denies that file | sysmon `diskBytesRead` and `diskBytesWritten` deltas |
 | Screenshot | `screencap` on demand | pymobiledevice3 screenshot on demand |
-| System trace file | `perfetto` on demand, saved as `.pftrace` | pymobiledevice3 stackshot JSON on demand |
+| System trace file | Perfetto on demand, saved as `.pftrace`. FrameTimeline, thread wait, and binder totals are stored only when trace processor reads that file | pymobiledevice3 stackshot JSON on demand |
+| Heap profile | Perfetto heapprofd on demand, saved as `.pftrace` | Uncollected |
+| CPU profile | Perfetto linux.perf on demand, saved as `.pftrace` | Uncollected |
 | Energy score | Left empty. Device power mW is current times voltage | sysmon `powerScore` when the snapshot includes it |
 | Thermal zones | `dumpsys thermalservice` temperature entries, by component name | Uncollected. iOS does not expose per-zone temperatures through these tools |
 | Sensors | `dumpsys sensorservice` active sensors, type, rated power, and the batch period the app requested | Uncollected. Motion streams are not sampled as a live rate |

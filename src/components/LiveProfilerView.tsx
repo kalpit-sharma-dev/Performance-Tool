@@ -44,7 +44,7 @@ interface LiveProfilerViewProps {
     categories: string[];
     authorizedConsent: boolean;
   }) => Promise<boolean>;
-  onCaptureArtifact: (kind: 'screenshot' | 'system_trace') => Promise<{ ok: boolean; message: string }>;
+  onCaptureArtifact: (kind: 'screenshot' | 'system_trace', durationSec?: 3 | 10 | 20) => Promise<{ ok: boolean; message: string }>;
   onSessionReady: (session: SessionData) => void;
 }
 
@@ -314,6 +314,7 @@ export function LiveProfilerView({
   onCaptureArtifact,
   onSessionReady,
 }: LiveProfilerViewProps) {
+  const [traceDurationSec, setTraceDurationSec] = useState<3 | 10 | 20>(10);
   const [enabledSeries, setEnabledSeries] = useState<Record<MetricSeriesKey, boolean>>(readEnabledSeries);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null);
@@ -664,13 +665,28 @@ export function LiveProfilerView({
           <button
             type="button"
             onClick={() => {
-              void onCaptureArtifact('system_trace').then(setArtifactNotice);
+              void onCaptureArtifact('system_trace', traceDurationSec).then(setArtifactNotice);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileCode className="h-3.5 w-3.5 text-violet-600" />
             System Trace
           </button>
+          {session.collector?.transport === 'adb' && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+              Trace
+              <select
+                aria-label="Perfetto trace duration"
+                value={traceDurationSec}
+                onChange={(event) => setTraceDurationSec(Number(event.target.value) as 3 | 10 | 20)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800"
+              >
+                <option value={3}>3s</option>
+                <option value={10}>10s</option>
+                <option value={20}>20s</option>
+              </select>
+            </label>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -1342,8 +1358,8 @@ export function LiveProfilerView({
                   ) : (
                     items.map((item) => {
                       const isRestricted =
-                        (item.key === 'deviceCpuPercent' && session.device.capabilities.deviceCpu !== 'available') ||
-                        (item.key === 'dalvikMemoryMb' && session.device.capabilities.dalvikHeap !== 'available');
+                        (item.key === 'deviceCpuPercent' && session.device.capabilities?.deviceCpu !== 'available') ||
+                        (item.key === 'dalvikMemoryMb' && session.device.capabilities?.dalvikHeap !== 'available');
 
                       return (
                         <div key={item.key} className="flex items-center justify-between gap-2 text-xs">
